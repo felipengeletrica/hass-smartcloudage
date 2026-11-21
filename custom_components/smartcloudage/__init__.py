@@ -9,11 +9,12 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.event import async_track_time_interval
 
 from .air_conditioner import build_air_conditioners
+from .input_sensor import build_input_sensors
 from .tv_remote import build_tv_remotes
 from .window import build_windows
 
 DOMAIN = "smartcloudage"
-PLATFORMS = ["switch", "sensor", "climate", "remote", "button", "cover"]
+PLATFORMS = ["switch", "sensor", "climate", "remote", "button", "cover", "binary_sensor"]
 SYNC_RTC_INTERVAL = 5
 CONFIG_DATE_TIME_ENUM = 9
 WRITE = 1
@@ -61,6 +62,7 @@ async def async_setup_entry(hass, entry):
         "air_conditioners": air_conditioners,
         "tv_remotes": tv_remotes,
         "windows": build_windows(hass, devices),
+        "input_sensors": build_input_sensors(hass, devices),
     }
 
     # The controller device must exist before the platforms load: the A/Cs, TVs and

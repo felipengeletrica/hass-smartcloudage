@@ -14,6 +14,7 @@ A integração cria entidades para as saídas da controladora, medidores acumula
 - Controle de até 16 saídas por controladora.
 - Controle de ar-condicionado pelo emissor infravermelho da controladora, com 15 marcas.
 - Controle remoto de TV pelo mesmo emissor (beta): Samsung, LG, Sony, Philips e Panasonic.
+- Janelas motorizadas e sensores de alarme ou contato nas entradas, inclusive vários sensores infravermelhos NF em série.
 - Leitura do estado atual das saídas via MQTT.
 - Cadastro de medidores de pulsos nos canais 1 a 16.
 - Medição acumulada de água e gás em `m³`.
@@ -442,6 +443,50 @@ target:
 data:
   position: 50
 ```
+
+## Sensores de alarme e contato
+
+Disponível a partir da 1.6.0-beta.1. Um sensor ligado numa entrada da controladora vira uma entidade
+**`binary_sensor`**: sensor infravermelho de alarme (IVP), reed de porta ou janela, detector de fumaça ou outro
+contato seco.
+
+O sensor infravermelho de alarme é alimentado em **12 Vdc** e tem saída a relé **NF**: fechado em repouso, abre ao
+detectar movimento. Como o contato é NF, **vários sensores em série** na mesma entrada formam uma zona, e basta um
+detectar para o sensor ligar. Fio rompido ou sensor sem energia também abrem o laço e ligam o sensor. A ligação está
+no Manual do produto, seção 11.17.
+
+| Contato | Repouso | Sensor ligado quando |
+|---|---|---|
+| NF (IVP de alarme, laço em série) | contato fechado | o contato abre: movimento, fio rompido ou sensor sem energia |
+| NA (reed, botão) | contato aberto | o contato fecha |
+
+O estado vem da mensagem `INPUT_STATUS`, com o nível real do borne. A controladora só publica quando uma entrada
+muda e não existe comando para ler as entradas: depois de cadastrar, o sensor fica **desconhecido** até a primeira
+mudança. Depois disso, ele guarda o último estado quando o Home Assistant reinicia.
+
+### Adicione o sensor
+
+1. Abra **Configurações → Dispositivos e serviços → SmartCloudAge → Configurar**.
+2. Escolha **Adicionar sensor de alarme ou contato**.
+3. Preencha nome, entrada, contato (**NF** para o IVP de alarme), tipo (**Movimento**, Porta, Janela, Fumaça...) e
+   quantos sensores estão em série.
+4. Em **Cenário na controladora**, escolha:
+   - **Manter o cenário da entrada**: não altera nada; use quando a entrada já foi configurada no SCA Command;
+   - **Só monitorar (Não usada)**: grava a entrada sem cenário; só o Home Assistant reage, bom para alarme que se
+     arma e se desarma por automação;
+   - **Acionar uma saída (Sensor de presença)**: grava Sensor de presença com Inverter no contato NF, a saída da
+     sirene ou luz e o tempo depois do último movimento (30 s, como a aplicação **Sensor de alarme NF** do SCA
+     Command). A sirene funciona mesmo sem o Home Assistant. Exige firmware 2.0.4b ou superior.
+
+A entrada não pode ser de uma janela motorizada nem de outro sensor. Excluir o sensor no Home Assistant não altera o
+cenário gravado na controladora.
+
+### Alarme com o Home Assistant
+
+Com a entrada em **Só monitorar**, a lógica fica no Home Assistant: por exemplo, a integração **Manual Alarm Control
+Panel** arma e desarma, e uma automação liga a sirene e envia a notificação quando o sensor de movimento ligar com o
+alarme armado. Os atributos `input`, `contact`, `sensors_in_series` e `contact_closed` mostram a entrada, o tipo de
+contato e o nível atual do borne.
 
 ## Exemplo de painel
 
