@@ -59,6 +59,8 @@ class SmartCloudAgeInputSensor(BinarySensorEntity, RestoreEntity):
         # The controller only reports the inputs when one changes: keep the last state meanwhile.
         if (last := await self.async_get_last_state()) is not None and last.state in (STATE_ON, "off"):
             self._attr_is_on = last.state == STATE_ON
+            closed = last.attributes.get("contact_closed")
+            self._raw_closed = closed if isinstance(closed, bool) else None
         self.async_on_remove(
             await mqtt.async_subscribe(self.hass, f"+/{self.sensor.device_id}/#", self._message_received, 0)
         )
