@@ -9,12 +9,13 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.event import async_track_time_interval
 
 from .air_conditioner import build_air_conditioners
+from .demand import DEMAND_CACHE, REPROBE_INTERVAL, DemandController, async_probe
 from .input_sensor import build_input_sensors
 from .tv_remote import build_tv_remotes
 from .window import build_windows
 
 DOMAIN = "smartcloudage"
-PLATFORMS = ["switch", "sensor", "climate", "remote", "button", "cover", "binary_sensor"]
+PLATFORMS = ["switch", "sensor", "climate", "remote", "button", "cover", "binary_sensor", "number"]
 SYNC_RTC_INTERVAL = 5
 CONFIG_DATE_TIME_ENUM = 9
 WRITE = 1
@@ -65,6 +66,27 @@ async def async_setup_entry(hass, entry):
         "input_sensors": build_input_sensors(hass, devices),
     }
 
+    # Demand controller (firmware 2.0.15a+): only controllers that answered command 35 with loads get
+    # entities. The last state of each one is cached, so a reload creates them at once; the others are
+    # asked in the background and, when one answers, the entry reloads with its entities.
+    cache = hass.data[DOMAIN].setdefault(DEMAND_CACHE, {})
+    demand = {}
+    for device in devices:
+        device_id = device.get("device_id")
+        if device_id not in cache:
+            continue
+        controller = DemandController(hass, device_id, device.get("alias") or device_id, device.get("signature"))
+        controller.state = cache[device_id]
+        controller.cache = cache
+        # Loads added, removed or renamed on the controller: rebuild the entities.
+        controller.on_layout_change = lambda: hass.config_entries.async_schedule_reload(entry.entry_id)
+        await controller.async_start()
+        controller.start_polling()
+        hass.async_create_task(controller.async_refresh())
+        demand[device_id] = controller
+    hass.data[DOMAIN][entry.entry_id]["demand"] = demand
+    silent = [device for device in devices if device.get("device_id") and device.get("device_id") not in cache]
+
     # The controller device must exist before the platforms load: the A/Cs, TVs and
     # windows link to it (via_device) when added, whatever platform finishes first.
     registry = dr.async_get(hass)
@@ -108,6 +130,21 @@ async def async_setup_entry(hass, entry):
         )
     )
     hass.async_create_task(send_datetime_to_devices(None))
+
+    ## @brief Asks the controllers without demand entities; reloads when one has demand control.
+    async def probe_demand(_now=None):
+        nonlocal silent
+        if not silent:
+            return
+        found, silent = await async_probe(hass, silent)
+        for controller in found.values():
+            cache[controller.device_id] = controller.state
+            controller.async_stop()
+        if found:
+            hass.config_entries.async_schedule_reload(entry.entry_id)
+
+    entry.async_create_background_task(hass, probe_demand(), "smartcloudage demand probe")
+    entry.async_on_unload(async_track_time_interval(hass, probe_demand, REPROBE_INTERVAL))
     return True
 
 
@@ -122,6 +159,8 @@ async def async_unload_entry(hass, entry):
         data = hass.data.get(DOMAIN, {}).pop(entry.entry_id, {})
         for sender in data.get("ir_senders", {}).values():
             sender.async_stop()
+        for controller in data.get("demand", {}).values():
+            controller.async_stop()
     return unloaded
 
 

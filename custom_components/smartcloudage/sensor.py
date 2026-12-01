@@ -8,9 +8,11 @@ from typing import Any
 
 from homeassistant.components import mqtt
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
-from homeassistant.const import EntityCategory, UnitOfEnergy, UnitOfTime, UnitOfVolume
+from homeassistant.const import EntityCategory, UnitOfEnergy, UnitOfPower, UnitOfTime, UnitOfVolume
 
 from .air_conditioner import is_ir_response
+from . import demand_protocol as dp
+from .demand import DemandEntity
 from .window import is_scenario_response
 
 DOMAIN = "smartcloudage"
@@ -104,6 +106,9 @@ async def async_setup_entry(hass, entry, async_add_entities):
             channel_entities[channel] = entity
             entities.append(entity)
 
+    demand = hass.data.get(DOMAIN, {}).get(entry.entry_id, {}).get("demand", {})
+    entities.extend(build_demand_sensors(demand.values()))
+
     async_add_entities(entities)
 
     ## @brief Processes telemetry received from a configured MQTT controller.
@@ -111,7 +116,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
     async def message_received(msg):
         try:
             raw = msg.payload.decode("utf-8") if isinstance(msg.payload, bytes) else msg.payload
-            if is_ir_response(raw) or is_scenario_response(raw):
+            if is_ir_response(raw) or is_scenario_response(raw) or dp.is_demand_response(raw):
                 return
             data = json.loads(raw)
 
@@ -326,3 +331,154 @@ class SmartCloudAgePulseSensor(SensorEntity):
             raw_pulses * self._factor + self._offset, 9
         )
         self.async_write_ha_state()
+
+
+
+# ---------------------------------------------------------------------------------------------- demand controller
+
+## @brief Sensors of the demand controllers: one set per controller and two per load.
+def build_demand_sensors(controllers) -> list:
+    entities = []
+    for controller in controllers:
+        entities.extend((
+            DemandPowerSensor(controller, "power", "power_w"),
+            DemandPowerSensor(controller, "projected", "proj_w"),
+            DemandPowerSensor(controller, "limit", "limit_w"),
+            DemandPeriodSensor(controller),
+            DemandShedSensor(controller),
+        ))
+        for index, load in enumerate(controller.loads()):
+            entities.append(DemandLoadPowerSensor(controller, index, load))
+            entities.append(DemandLoadStateSensor(controller, index, load))
+    return entities
+
+
+class DemandPowerSensor(DemandEntity, SensorEntity):
+    """Power now, projected demand of the window or limit in use (W)."""
+
+    _attr_device_class = SensorDeviceClass.POWER
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = UnitOfPower.WATT
+    _attr_suggested_unit_of_measurement = UnitOfPower.KILO_WATT
+    _attr_suggested_display_precision = 1
+
+    def __init__(self, controller, key: str, field: str) -> None:
+        self._init_demand(controller, key)
+        self._field = field
+        self._attr_translation_key = f"demand_{key}"
+
+    @property
+    def native_value(self):
+        value = (self.controller.state or {}).get(self._field)
+        return float(value) if isinstance(value, (int, float)) else None
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        state = self.controller.state or {}
+        if self._field == "proj_w":
+            limit = float(state.get("limit_w") or 0)
+            projected = float(state.get("proj_w") or 0)
+            return {
+                "percent_of_limit": round(projected / limit * 100, 1) if limit > 0 else None,
+                "window_energy_wh": state.get("energy_wh"),
+                "window_elapsed_s": state.get("elapsed_s"),
+                "window_s": state.get("window_s"),
+            }
+        if self._field == "limit_w":
+            return {"contract_w": state.get("contract_w"), "time_valid": bool(state.get("time_valid", 1)),
+                    "holiday": bool(state.get("holiday", 0)), "mode": state.get("mode")}
+        return {}
+
+
+class DemandPeriodSensor(DemandEntity, SensorEntity):
+    """Tariff period in use: peak, off-peak, safe (no valid time) or legacy (fixed limit)."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = list(dp.PERIODS)
+    _attr_translation_key = "demand_period"
+
+    def __init__(self, controller) -> None:
+        self._init_demand(controller, "period")
+
+    @property
+    def native_value(self):
+        period = (self.controller.state or {}).get("period")
+        return period if period in dp.PERIODS else None
+
+
+class DemandShedSensor(DemandEntity, SensorEntity):
+    """How many loads the controller has switched off; their names as an attribute."""
+
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_translation_key = "demand_shed"
+
+    def __init__(self, controller) -> None:
+        self._init_demand(controller, "shed")
+
+    @property
+    def native_value(self):
+        return dp.shed_count(self.controller.state)
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        state = self.controller.state or {}
+        return {
+            "loads": [dp.load_label(load) for load in self.controller.loads()
+                      if dp.load_state(state, load, self.controller.outputs) == dp.LOAD_SHED],
+            "fault": bool(state.get("fault", 0)),
+            "events": state.get("events"),
+        }
+
+
+class DemandLoadPowerSensor(DemandEntity, SensorEntity):
+    """Measured power of one load (W), from its own pulse meter."""
+
+    _attr_device_class = SensorDeviceClass.POWER
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = UnitOfPower.WATT
+    _attr_suggested_unit_of_measurement = UnitOfPower.KILO_WATT
+    _attr_suggested_display_precision = 1
+
+    def __init__(self, controller, index: int, load: dict) -> None:
+        self._index = index
+        self._out = int(load["out"])
+        self._init_demand(controller, f"out{self._out}_power")
+        self._attr_name = f"{dp.load_label(load)} potência"
+
+    @property
+    def available(self) -> bool:
+        return super().available and dp.measured_w(self.controller.state, self._index) is not None
+
+    @property
+    def native_value(self):
+        return dp.measured_w(self.controller.state, self._index)
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        load = next((item for item in self.controller.loads() if int(item["out"]) == self._out), {})
+        return {"output": self._out, "meter_input": load.get("in"), "registered_power_w": load.get("power_w"),
+                "priority": load.get("priority")}
+
+
+class DemandLoadStateSensor(DemandEntity, SensorEntity):
+    """State of one load: on, off, shed, switched on by hand, waiting to start or protected."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = list(dp.LOAD_STATES)
+    _attr_translation_key = "demand_load_state"
+
+    def __init__(self, controller, index: int, load: dict) -> None:
+        self._out = int(load["out"])
+        self._init_demand(controller, f"out{self._out}_state")
+        self._attr_name = f"{dp.load_label(load)} estado"
+
+    @property
+    def native_value(self):
+        load = next((item for item in self.controller.loads() if int(item["out"]) == self._out), None)
+        if load is None:
+            return None
+        return dp.load_state(self.controller.state, load, self.controller.outputs)
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        return {"output": self._out}

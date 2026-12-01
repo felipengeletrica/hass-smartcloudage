@@ -6,7 +6,11 @@ from homeassistant.components import mqtt
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.restore_state import RestoreEntity
 
+from homeassistant.components import persistent_notification
+
 from .air_conditioner import is_ir_response
+from . import demand_protocol as dp
+from .demand import DemandEntity
 from .window import is_scenario_response
 
 _LOGGER = logging.getLogger(__name__)
@@ -31,6 +35,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
     entities = []
     entities_by_device = {}
     entities_by_alias = {}
+    demand = hass.data.get(DOMAIN, {}).get(entry.entry_id, {}).get("demand", {})
 
     for device_conf in devices:
         device_id = device_conf.get("device_id")
@@ -46,6 +51,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 base_topic=HARDCODED_TOPIC_PREFIX,
                 device_id=device_id,
                 alias=alias,
+                demand=demand.get(device_id),
             )
             entities.append(entity)
             entities_by_device[device_id].append(entity)
@@ -54,6 +60,9 @@ async def async_setup_entry(hass, entry, async_add_entities):
     option_switches = build_ac_option_switches(units)
     remove_stale_ac_option_switches(hass, units, option_switches)
     entities.extend(option_switches)
+    for controller in demand.values():
+        entities.append(DemandEnabledSwitch(controller))
+        entities.append(DemandStartSwitch(controller))
     async_add_entities(entities)
 
     # Exemplo: listar aliases (pode usar para log ou debug)
@@ -73,7 +82,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 return
 
             raw = msg.payload.decode("utf-8") if isinstance(msg.payload, bytes) else msg.payload
-            if is_ir_response(raw) or is_scenario_response(raw):
+            if is_ir_response(raw) or is_scenario_response(raw) or dp.is_demand_response(raw):
                 return
             data = json.loads(raw)
 
@@ -121,8 +130,9 @@ class SmartCloudOutputSwitch(SwitchEntity):
     #  @param base_topic MQTT command topic prefix.
     #  @param device_id Unique controller identifier.
     #  @param alias Optional human-readable controller alias.
-    def __init__(self, hass, name, output_id, base_topic, device_id, alias=None):
+    def __init__(self, hass, name, output_id, base_topic, device_id, alias=None, demand=None):
         self.hass = hass
+        self._demand = demand
         self._attr_name = name
         self._state = False
         self._output_id = output_id
@@ -140,7 +150,41 @@ class SmartCloudOutputSwitch(SwitchEntity):
     ## @brief Publishes an ON command; state changes only on controller feedback.
     #  @param kwargs Additional Home Assistant service-call arguments.
     async def async_turn_on(self, **kwargs):
+        self._warn_demand_risk()
         await self._publish_mqtt(1)
+
+    ## @brief Whether the demand controller switches this output by itself.
+    def _demand_managed(self) -> bool:
+        if self._demand is None:
+            return False
+        return bool(dp.managed_mask(self._demand.state) >> self._output_id & 1)
+
+    @property
+    def extra_state_attributes(self):
+        if self._demand is None:
+            return None
+        return {"demand_managed": self._demand_managed()}
+
+    ## @brief Switching on by hand a load the controller shed: it stays on until the window ends.
+    #  Above the limit there is a risk of exceeding the contracted demand: leave a notification.
+    def _warn_demand_risk(self):
+        if not self._demand_managed() or self._state:
+            return
+        out = self._output_id + 1
+        check = dp.projected_with(self._demand.state, out)
+        if check is None or not check[2]:
+            return
+        projected, limit, _ = check
+        load = next((item for item in self._demand.loads() if int(item["out"]) == out), {"out": out})
+        persistent_notification.async_create(
+            self.hass,
+            (f"**{dp.load_label(load)}** foi ligada à mão em {self._alias} e a demanda projetada vai a "
+             f"**{projected / 1000:.1f} kW**, acima do limite de **{limit / 1000:.1f} kW** "
+             f"({projected / limit * 100:.0f} %). Risco de ultrapassar a demanda contratada. "
+             "Se a carga estava cortada, a controladora não a corta de novo até o fim da janela."),
+            title="SmartCloudAge: risco de ultrapassar a demanda",
+            notification_id=f"smartcloudage_demand_risk_{self._device_id}_{out}",
+        )
 
     ## @brief Publishes an OFF command; state changes only on controller feedback.
     #  @param kwargs Additional Home Assistant service-call arguments.
@@ -259,3 +303,47 @@ class SmartCloudAgeAcOptionSwitch(SwitchEntity, RestoreEntity):
 
     async def async_turn_off(self, **kwargs):
         await self.unit.async_apply(**{self._flag: False})
+
+
+
+## @brief Turns the demand controller on or off, keeping its configuration.
+class DemandEnabledSwitch(DemandEntity, SwitchEntity):
+    _attr_translation_key = "demand_enabled"
+
+    def __init__(self, controller) -> None:
+        self._init_demand(controller, "enabled")
+
+    @property
+    def is_on(self):
+        return bool(int((self.controller.state or {}).get("enabled", 0)))
+
+    async def async_turn_on(self, **kwargs):
+        await self.controller.async_set_enabled(True)
+
+    async def async_turn_off(self, **kwargs):
+        await self.controller.async_set_enabled(False)
+
+
+## @brief Staggered start: loads come back one at a time instead of all together.
+class DemandStartSwitch(DemandEntity, SwitchEntity):
+    _attr_translation_key = "demand_start"
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, controller) -> None:
+        self._init_demand(controller, "start")
+
+    @property
+    def is_on(self):
+        return dp.start_on(self.controller.config)
+
+    @property
+    def extra_state_attributes(self):
+        return {"step_s": (self.controller.config or {}).get("start_step_s", 7),
+                "waiting": [dp.load_label(load) for load in self.controller.loads()
+                            if dp.load_state(self.controller.state, load, self.controller.outputs) == dp.LOAD_STARTING]}
+
+    async def async_turn_on(self, **kwargs):
+        await self.controller.async_set_start(True)
+
+    async def async_turn_off(self, **kwargs):
+        await self.controller.async_set_start(False)

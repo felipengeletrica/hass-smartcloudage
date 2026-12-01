@@ -336,6 +336,12 @@
       },
       "ac_clean": {
         "name": "Limpeza"
+      },
+      "demand_enabled": {
+        "name": "Controle de demanda"
+      },
+      "demand_start": {
+        "name": "Partida escalonada"
       }
     },
     "remote": {
@@ -451,6 +457,50 @@
       },
       "window_calibrate_mark": {
         "name": "Fim do curso"
+      }
+    },
+    "sensor": {
+      "demand_power": {
+        "name": "Demanda: potência agora"
+      },
+      "demand_projected": {
+        "name": "Demanda projetada"
+      },
+      "demand_limit": {
+        "name": "Limite de demanda agora"
+      },
+      "demand_period": {
+        "name": "Posto tarifário",
+        "state": {
+          "peak": "Ponta",
+          "offpeak": "Fora de ponta",
+          "safe": "Sem hora válida (menor limite)",
+          "legacy": "Limite fixo"
+        }
+      },
+      "demand_shed": {
+        "name": "Cargas cortadas"
+      },
+      "demand_load_state": {
+        "state": {
+          "shed": "Cortada",
+          "override": "Religada à mão",
+          "starting": "Aguardando partida",
+          "off": "Desligada",
+          "protected": "Protegida",
+          "on": "Ligada",
+          "unknown": "Desconhecido"
+        }
+      }
+    },
+    "binary_sensor": {
+      "demand_fault": {
+        "name": "Demanda: falha de medição"
+      }
+    },
+    "number": {
+      "demand_limit_setting": {
+        "name": "Limite de demanda"
       }
     }
   },

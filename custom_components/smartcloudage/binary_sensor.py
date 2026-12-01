@@ -16,6 +16,7 @@ from homeassistant.helpers.restore_state import RestoreEntity
 
 from .air_conditioner import DOMAIN
 from .input_sensor import CONTACT_NC, InputSensor, inputs_from_message
+from .demand import DemandEntity
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -23,7 +24,10 @@ _LOGGER = logging.getLogger(__name__)
 async def async_setup_entry(hass, entry, async_add_entities):
     """Create the input sensors."""
     sensors = hass.data[DOMAIN][entry.entry_id].get("input_sensors", [])
-    async_add_entities(SmartCloudAgeInputSensor(sensor) for sensor in sensors)
+    entities = [SmartCloudAgeInputSensor(sensor) for sensor in sensors]
+    demand = hass.data[DOMAIN][entry.entry_id].get("demand", {})
+    entities.extend(DemandFaultSensor(controller) for controller in demand.values())
+    async_add_entities(entities)
 
 
 class SmartCloudAgeInputSensor(BinarySensorEntity, RestoreEntity):
@@ -78,3 +82,17 @@ class SmartCloudAgeInputSensor(BinarySensorEntity, RestoreEntity):
         self._attr_is_on = self.sensor.is_on(mask)
         if self.hass is not None:
             self.async_write_ha_state()
+
+
+class DemandFaultSensor(DemandEntity, BinarySensorEntity):
+    """Meter fault of the demand controller: a main meter without pulses for longer than allowed."""
+
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+    _attr_translation_key = "demand_fault"
+
+    def __init__(self, controller) -> None:
+        self._init_demand(controller, "fault")
+
+    @property
+    def is_on(self):
+        return bool(int((self.controller.state or {}).get("fault", 0)))

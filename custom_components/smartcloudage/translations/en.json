@@ -336,6 +336,12 @@
       },
       "ac_clean": {
         "name": "Clean"
+      },
+      "demand_enabled": {
+        "name": "Demand control"
+      },
+      "demand_start": {
+        "name": "Staggered start"
       }
     },
     "remote": {
@@ -451,6 +457,50 @@
       },
       "window_calibrate_mark": {
         "name": "End of travel"
+      }
+    },
+    "sensor": {
+      "demand_power": {
+        "name": "Demand: power now"
+      },
+      "demand_projected": {
+        "name": "Projected demand"
+      },
+      "demand_limit": {
+        "name": "Demand limit now"
+      },
+      "demand_period": {
+        "name": "Tariff period",
+        "state": {
+          "peak": "Peak",
+          "offpeak": "Off-peak",
+          "safe": "No valid time (lowest limit)",
+          "legacy": "Fixed limit"
+        }
+      },
+      "demand_shed": {
+        "name": "Loads shed"
+      },
+      "demand_load_state": {
+        "state": {
+          "shed": "Shed",
+          "override": "Switched on by hand",
+          "starting": "Waiting to start",
+          "off": "Off",
+          "protected": "Protected",
+          "on": "On",
+          "unknown": "Unknown"
+        }
+      }
+    },
+    "binary_sensor": {
+      "demand_fault": {
+        "name": "Demand: meter fault"
+      }
+    },
+    "number": {
+      "demand_limit_setting": {
+        "name": "Demand limit"
       }
     }
   },
