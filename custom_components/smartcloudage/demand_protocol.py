@@ -83,7 +83,15 @@ def parse_demand_event(raw: str) -> tuple[dict | None, str | None, int | None]:
         data = json.loads(raw)
     except ValueError:
         return None, None, None
-    if not isinstance(data, dict) or data.get("message") != "DEMAND_STATUS":
+    if not isinstance(data, dict):
+        return None, None, None
+    # The controller sends it inside the spontaneous envelope ("message" is the
+    # event object, firmware 2.0.15k+: before, the 1 kB envelope dropped it);
+    # the flat form is accepted too.
+    inner = data.get("message")
+    if isinstance(inner, dict) and inner.get("message") == "DEMAND_STATUS":
+        data = inner
+    elif inner != "DEMAND_STATUS":
         return None, None, None
     state = data.get("status")
     out = data.get("out")

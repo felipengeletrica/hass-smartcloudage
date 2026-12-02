@@ -71,6 +71,15 @@ def test_spontaneous_event():
     assert dp.parse_demand_event('{"message":"KeepAlive"}') == (None, None, None)
 
 
+def test_spontaneous_event_in_envelope():
+    """2.0.15k+: the event comes inside the spontaneous envelope."""
+    raw = json.dumps({"product": 1, "firmware": "2.0.15k", "device": "X",
+                      "message": {"message": "DEMAND_STATUS", "event": "shed", "out": 4, "status": STATE, "ms": 9},
+                      "uptime": 10, "Output": {"Outputs": 0}})
+    state, event, out = dp.parse_demand_event(raw)
+    assert (state["shed"], event, out) == (8, "shed", 4)
+
+
 def test_load_states_and_measurement():
     loads = dp.loads(STATE)
     assert [dp.load_label(load) for load in loads] == ["Carregador 1", "Carregador 2", "OUT 3", "Carregador 4"]
