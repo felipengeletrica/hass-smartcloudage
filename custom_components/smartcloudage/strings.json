@@ -48,6 +48,9 @@
           "add_window": "Adicionar janela motorizada",
           "edit_window": "Editar janela",
           "delete_window": "Excluir janela",
+          "add_sensor": "Adicionar sensor de alarme ou contato",
+          "edit_sensor": "Editar sensor",
+          "delete_sensor": "Excluir sensor",
           "finish": "Salvar e concluir"
         },
         "description": "Medidores de pulsos, aparelhos de ar-condicionado, TVs e janelas desta controladora."
@@ -212,6 +215,46 @@
         "data": {
           "confirm": "Confirmo a exclusão desta janela"
         }
+      },
+      "sensor": {
+        "title": "Sensor de alarme ou contato",
+        "description": "Sensor ligado numa entrada da controladora {controller}: sensor infravermelho de alarme (IVP), reed de porta ou janela, detector de fumaça ou outro contato seco. Vários sensores de contato NF em série na mesma entrada formam uma zona: basta um detectar para o sensor ligar. Ligação no Manual do produto, seção 11.17. A controladora avisa o estado só quando a entrada muda; até a primeira mudança, o sensor fica desconhecido.",
+        "data": {
+          "name": "Nome",
+          "input": "Entrada",
+          "contact": "Contato do sensor",
+          "device_class": "Tipo",
+          "count": "Sensores em série nesta entrada",
+          "scenario": "Cenário na controladora",
+          "output": "Saída da sirene ou luz",
+          "time": "Tempo ligado depois do último movimento (s)"
+        },
+        "data_description": {
+          "contact": "Sensor infravermelho de alarme: NF (fechado em repouso, abre ao detectar). Fio rompido ou sensor sem energia também ligam o sensor NF.",
+          "count": "Só informativo: aparece nos atributos.",
+          "scenario": "Manter: não altera a entrada (por exemplo, configurada pelo SCA Command). Só monitorar: grava Não usada; só o Home Assistant reage. Acionar uma saída: grava Sensor de presença (com Inverter no contato NF), e a sirene ou luz funciona mesmo sem o Home Assistant.",
+          "output": "Usada só em Acionar uma saída.",
+          "time": "Usado só em Acionar uma saída; cada nova detecção recomeça o tempo."
+        }
+      },
+      "edit_sensor": {
+        "title": "Editar sensor",
+        "data": {
+          "sensor": "Sensor"
+        }
+      },
+      "delete_sensor": {
+        "title": "Excluir sensor",
+        "data": {
+          "sensor": "Sensor"
+        }
+      },
+      "confirm_delete_sensor": {
+        "title": "Excluir sensor",
+        "description": "Excluir **{name}** do Home Assistant? O cenário gravado na controladora continua como está.",
+        "data": {
+          "confirm": "Confirmar exclusão"
+        }
       }
     },
     "error": {
@@ -225,13 +268,18 @@
       "window_bad_outputs": "O cenário de janela da controladora não tem uma saída para cada sentido, ou usa a mesma saída nos dois. Corrija pelo SCA Command ou configure as entradas agora.",
       "window_same_output": "Escolha saídas diferentes para abrir e fechar.",
       "window_inputs_in_use": "Este par de entradas já pertence a outra janela.",
-      "window_write_failed": "A controladora não confirmou a gravação dos cenários. Confira se o firmware é 2.0.9b ou superior."
+      "window_write_failed": "A controladora não confirmou a gravação dos cenários. Confira se o firmware é 2.0.9b ou superior.",
+      "sensor_input_window": "Esta entrada pertence a uma janela motorizada.",
+      "sensor_input_in_use": "Já existe um sensor nesta entrada.",
+      "sensor_output_required": "Escolha a saída que o cenário vai acionar.",
+      "sensor_write_failed": "A controladora não gravou o cenário da entrada. Confira o firmware (2.0.4b ou superior para Inverter) e tente de novo."
     },
     "abort": {
       "no_meters_configured": "Não existem medidores cadastrados.",
       "no_acs_configured": "Não existem aparelhos de ar-condicionado cadastrados.",
       "no_tvs_configured": "Não existem TVs cadastradas.",
-      "no_windows_configured": "Não existem janelas cadastradas."
+      "no_windows_configured": "Não existem janelas cadastradas.",
+      "no_sensors_configured": "Nenhum sensor cadastrado."
     }
   },
   "entity": {
@@ -288,6 +336,12 @@
       },
       "ac_clean": {
         "name": "Limpeza"
+      },
+      "demand_enabled": {
+        "name": "Demand control"
+      },
+      "demand_start": {
+        "name": "Staggered start"
       }
     },
     "remote": {
@@ -404,6 +458,50 @@
       "window_calibrate_mark": {
         "name": "Fim do curso"
       }
+    },
+    "sensor": {
+      "demand_power": {
+        "name": "Demand: power now"
+      },
+      "demand_projected": {
+        "name": "Projected demand"
+      },
+      "demand_limit": {
+        "name": "Demand limit now"
+      },
+      "demand_period": {
+        "name": "Tariff period",
+        "state": {
+          "peak": "Peak",
+          "offpeak": "Off-peak",
+          "safe": "No valid time (lowest limit)",
+          "legacy": "Fixed limit"
+        }
+      },
+      "demand_shed": {
+        "name": "Loads shed"
+      },
+      "demand_load_state": {
+        "state": {
+          "shed": "Shed",
+          "override": "Switched on by hand",
+          "starting": "Waiting to start",
+          "off": "Off",
+          "protected": "Protected",
+          "on": "On",
+          "unknown": "Unknown"
+        }
+      }
+    },
+    "binary_sensor": {
+      "demand_fault": {
+        "name": "Demand: meter fault"
+      }
+    },
+    "number": {
+      "demand_limit_setting": {
+        "name": "Demand limit"
+      }
     }
   },
   "selector": {
@@ -412,6 +510,19 @@
         "read": "Ler da controladora (cenário já configurado)",
         "write": "Configurar as entradas na controladora agora",
         "manual": "Cadastrar sem consultar a controladora"
+      }
+    },
+    "sensor_contact": {
+      "options": {
+        "nc": "NF — normalmente fechado (sensor infravermelho de alarme, laço em série)",
+        "no": "NA — normalmente aberto (reed, botão)"
+      }
+    },
+    "sensor_scenario": {
+      "options": {
+        "keep": "Manter o cenário da entrada",
+        "monitor": "Só monitorar (Não usada)",
+        "presence": "Acionar uma saída (Sensor de presença)"
       }
     }
   }

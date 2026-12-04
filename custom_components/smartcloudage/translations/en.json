@@ -48,6 +48,9 @@
           "add_window": "Add motorized window",
           "edit_window": "Edit window",
           "delete_window": "Delete window",
+          "add_sensor": "Add alarm or contact sensor",
+          "edit_sensor": "Edit sensor",
+          "delete_sensor": "Delete sensor",
           "finish": "Save and finish"
         },
         "description": "Pulse meters, air conditioners, TVs and windows of this controller."
@@ -212,6 +215,46 @@
         "data": {
           "confirm": "I confirm deleting this window"
         }
+      },
+      "sensor": {
+        "title": "Alarm or contact sensor",
+        "description": "Sensor wired to an input of controller {controller}: alarm infrared motion sensor (PIR), door or window reed switch, smoke detector or another dry contact. Several NC sensors in series on one input form a zone: any one that detects turns the sensor on. Wiring in the product manual, section 11.17. The controller reports the state only when the input changes; until the first change the sensor is unknown.",
+        "data": {
+          "name": "Name",
+          "input": "Input",
+          "contact": "Sensor contact",
+          "device_class": "Type",
+          "count": "Sensors in series on this input",
+          "scenario": "Scenario on the controller",
+          "output": "Siren or light output",
+          "time": "On time after the last motion (s)"
+        },
+        "data_description": {
+          "contact": "Alarm infrared sensor: NC (closed at rest, opens on detection). A broken wire or a sensor without power also turns an NC sensor on.",
+          "count": "Informative only: shown in the attributes.",
+          "scenario": "Keep: does not change the input (for example, set in the SCA Command). Monitor only: writes Not used; only Home Assistant reacts. Drive an output: writes Presence sensor (with Invert for NC contacts), so the siren or light works even without Home Assistant.",
+          "output": "Used only with Drive an output.",
+          "time": "Used only with Drive an output; each new detection restarts the time."
+        }
+      },
+      "edit_sensor": {
+        "title": "Edit sensor",
+        "data": {
+          "sensor": "Sensor"
+        }
+      },
+      "delete_sensor": {
+        "title": "Delete sensor",
+        "data": {
+          "sensor": "Sensor"
+        }
+      },
+      "confirm_delete_sensor": {
+        "title": "Delete sensor",
+        "description": "Delete **{name}** from Home Assistant? The scenario stored on the controller stays as it is.",
+        "data": {
+          "confirm": "Confirm deletion"
+        }
       }
     },
     "error": {
@@ -225,13 +268,18 @@
       "window_bad_outputs": "The window scenario on the controller does not have one output per direction, or uses the same output for both. Fix it with SCA Command or configure the inputs now.",
       "window_same_output": "Choose different outputs to open and to close.",
       "window_inputs_in_use": "This input pair already belongs to another window.",
-      "window_write_failed": "The controller did not confirm saving the scenarios. Check that the firmware is 2.0.9b or later."
+      "window_write_failed": "The controller did not confirm saving the scenarios. Check that the firmware is 2.0.9b or later.",
+      "sensor_input_window": "This input belongs to a motorized window.",
+      "sensor_input_in_use": "There is already a sensor on this input.",
+      "sensor_output_required": "Choose the output the scenario drives.",
+      "sensor_write_failed": "The controller did not save the input scenario. Check the firmware (2.0.4b or newer for Invert) and try again."
     },
     "abort": {
       "no_meters_configured": "There are no configured meters.",
       "no_acs_configured": "No air conditioners are configured.",
       "no_tvs_configured": "There are no TVs configured.",
-      "no_windows_configured": "There are no windows configured."
+      "no_windows_configured": "There are no windows configured.",
+      "no_sensors_configured": "No sensor configured."
     }
   },
   "entity": {
@@ -288,6 +336,12 @@
       },
       "ac_clean": {
         "name": "Clean"
+      },
+      "demand_enabled": {
+        "name": "Demand control"
+      },
+      "demand_start": {
+        "name": "Staggered start"
       }
     },
     "remote": {
@@ -404,6 +458,50 @@
       "window_calibrate_mark": {
         "name": "End of travel"
       }
+    },
+    "sensor": {
+      "demand_power": {
+        "name": "Demand: power now"
+      },
+      "demand_projected": {
+        "name": "Projected demand"
+      },
+      "demand_limit": {
+        "name": "Demand limit now"
+      },
+      "demand_period": {
+        "name": "Tariff period",
+        "state": {
+          "peak": "Peak",
+          "offpeak": "Off-peak",
+          "safe": "No valid time (lowest limit)",
+          "legacy": "Fixed limit"
+        }
+      },
+      "demand_shed": {
+        "name": "Loads shed"
+      },
+      "demand_load_state": {
+        "state": {
+          "shed": "Shed",
+          "override": "Switched on by hand",
+          "starting": "Waiting to start",
+          "off": "Off",
+          "protected": "Protected",
+          "on": "On",
+          "unknown": "Unknown"
+        }
+      }
+    },
+    "binary_sensor": {
+      "demand_fault": {
+        "name": "Demand: meter fault"
+      }
+    },
+    "number": {
+      "demand_limit_setting": {
+        "name": "Demand limit"
+      }
     }
   },
   "selector": {
@@ -412,6 +510,19 @@
         "read": "Read from the controller (scenario already configured)",
         "write": "Configure the inputs on the controller now",
         "manual": "Register without querying the controller"
+      }
+    },
+    "sensor_contact": {
+      "options": {
+        "nc": "NC — normally closed (alarm infrared sensor, loop in series)",
+        "no": "NO — normally open (reed switch, button)"
+      }
+    },
+    "sensor_scenario": {
+      "options": {
+        "keep": "Keep the input scenario",
+        "monitor": "Monitor only (Not used)",
+        "presence": "Drive an output (Presence sensor)"
       }
     }
   }

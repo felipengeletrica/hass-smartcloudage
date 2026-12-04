@@ -21,6 +21,19 @@ from .air_conditioner import (
     ir_output_gpio,
 )
 from .hvac import PROTOCOLS, brand_name, get_protocol
+from .input_sensor import (
+    CONTACT_NC,
+    CONTACTS as SENSOR_CONTACTS,
+    DEFAULT_DEVICE_CLASS as SENSOR_DEFAULT_CLASS,
+    DEFAULT_TIME_S as SENSOR_DEFAULT_TIME_S,
+    DEVICE_CLASSES as SENSOR_CLASSES,
+    MAX_TIME_S as SENSOR_MAX_TIME_S,
+    MIN_TIME_S as SENSOR_MIN_TIME_S,
+    SCENARIO_CHOICES as SENSOR_SCENARIOS,
+    SCENARIO_KEEP,
+    SCENARIO_PRESENCE_OUTPUT,
+    async_write_sensor_scenario,
+)
 from .tv_codes import PRESETS as TV_PRESETS
 from .tv_remote import DEFAULT_PRESET as TV_DEFAULT_PRESET, tv_preset
 from .window import (
@@ -287,6 +300,72 @@ def window_schema(defaults=None):
     )
 
 
+## @brief Builds the form of an alarm or contact sensor on one input.
+#  @param defaults Optional initial values of the sensor.
+#  @return Voluptuous schema with name, input, contact, type, count and the scenario option.
+def input_sensor_schema(defaults=None):
+    """Build the input sensor form."""
+    defaults = defaults or {}
+    return vol.Schema(
+        {
+            vol.Required("name", default=defaults.get("name", "")): str,
+            vol.Required("input", default=str(defaults.get("input", 1))): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=[
+                        selector.SelectOptionDict(value=str(i), label=f"IN {i}")
+                        for i in range(1, NUMBER_INPUTS + 1)
+                    ],
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Required("contact", default=defaults.get("contact", CONTACT_NC)): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=list(SENSOR_CONTACTS),
+                    translation_key="sensor_contact",
+                    mode=selector.SelectSelectorMode.LIST,
+                )
+            ),
+            vol.Required(
+                "device_class", default=defaults.get("device_class", SENSOR_DEFAULT_CLASS)
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=[
+                        selector.SelectOptionDict(value=key, label=label)
+                        for key, label in SENSOR_CLASSES.items()
+                    ],
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Required("count", default=int(defaults.get("count", 1) or 1)): selector.NumberSelector(
+                selector.NumberSelectorConfig(min=1, max=20, step=1, mode=selector.NumberSelectorMode.BOX)
+            ),
+            vol.Required("scenario", default=SCENARIO_KEEP): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=list(SENSOR_SCENARIOS),
+                    translation_key="sensor_scenario",
+                    mode=selector.SelectSelectorMode.LIST,
+                )
+            ),
+            vol.Optional("output", default=int(defaults.get("output", 1) or 1)): selector.NumberSelector(
+                selector.NumberSelectorConfig(
+                    min=1, max=NUMBER_OUTPUTS, step=1, mode=selector.NumberSelectorMode.BOX
+                )
+            ),
+            vol.Optional(
+                "time", default=float(defaults.get("time", SENSOR_DEFAULT_TIME_S))
+            ): selector.NumberSelector(
+                selector.NumberSelectorConfig(
+                    min=SENSOR_MIN_TIME_S,
+                    max=SENSOR_MAX_TIME_S,
+                    step=1,
+                    unit_of_measurement="s",
+                    mode=selector.NumberSelectorMode.BOX,
+                )
+            ),
+        }
+    )
+
+
 ## @brief Builds the remote-model form of a brand with more than one protocol variant.
 #  @param brand Selected brand value.
 #  @param default Model shown first.
@@ -392,6 +471,7 @@ class SmartCloudAgeOptionsFlow(config_entries.OptionsFlow):
         self._ac_draft = None
         self._tv_index = None
         self._window_index = None
+        self._sensor_index = None
 
     ## @brief Displays the available meter-management operations.
     #  @param user_input Menu input supplied by Home Assistant.
@@ -409,6 +489,7 @@ class SmartCloudAgeOptionsFlow(config_entries.OptionsFlow):
                     ],
                     "tv_remotes": [dict(tv) for tv in device.get("tv_remotes", [])],
                     "windows": [dict(window) for window in device.get("windows", [])],
+                    "input_sensors": [dict(sensor) for sensor in device.get("input_sensors", [])],
                 }
                 for device in source.get("devices", [])
             ]
@@ -427,6 +508,9 @@ class SmartCloudAgeOptionsFlow(config_entries.OptionsFlow):
                 "add_window",
                 "edit_window",
                 "delete_window",
+                "add_sensor",
+                "edit_sensor",
+                "delete_sensor",
                 "finish",
             ],
         )
@@ -969,6 +1053,131 @@ class SmartCloudAgeOptionsFlow(config_entries.OptionsFlow):
             step_id="confirm_delete_window",
             data_schema=vol.Schema({vol.Required("confirm", default=False): bool}),
             description_placeholders={"name": window["name"]},
+        )
+
+    # ------------------------------------------------------------------
+    # Alarm and contact sensors on the inputs (NC infrared sensors in series)
+    # ------------------------------------------------------------------
+
+    ## @brief Builds labels for the configured input sensors.
+    def _sensor_choices(self):
+        """Return configured input sensors as selector choices."""
+        return {
+            index: f"{sensor['name']} — IN {sensor['input']}"
+            for index, sensor in enumerate(self._devices[0].get("input_sensors", []))
+        }
+
+    ## @brief Starts the form for a new input sensor.
+    async def async_step_add_sensor(self, user_input=None):
+        """Add an alarm or contact sensor."""
+        self._sensor_index = None
+        return await self.async_step_sensor()
+
+    ## @brief Lets the user select a configured input sensor for editing.
+    async def async_step_edit_sensor(self, user_input=None):
+        """Choose an existing input sensor to edit."""
+        if not self._devices[0].get("input_sensors"):
+            return self.async_abort(reason="no_sensors_configured")
+        if user_input is not None:
+            self._sensor_index = int(user_input["sensor"])
+            return await self.async_step_sensor()
+        return self.async_show_form(
+            step_id="edit_sensor",
+            data_schema=vol.Schema({vol.Required("sensor"): vol.In(self._sensor_choices())}),
+        )
+
+    ## @brief Collects an input sensor and, if asked, writes the input scenario.
+    #  @param user_input Submitted values, or @c None on first display.
+    #  @return Sensor form or completed options entry.
+    async def async_step_sensor(self, user_input=None):
+        """Configure an alarm or contact sensor."""
+        sensors = self._devices[0].setdefault("input_sensors", [])
+        current = sensors[self._sensor_index] if self._sensor_index is not None else {}
+        errors = {}
+        if user_input is not None:
+            number = int(user_input["input"])
+            window_inputs = set()
+            for window in self._devices[0].get("windows", []):
+                window_inputs |= {int(window["open_input"]), int(window["open_input"]) + 1}
+            taken = {int(s["input"]) for i, s in enumerate(sensors) if i != self._sensor_index}
+            scenario = user_input.get("scenario", SCENARIO_KEEP)
+            output = int(user_input.get("output") or 0)
+            time_s = float(user_input.get("time") or SENSOR_DEFAULT_TIME_S)
+            if not user_input["name"].strip():
+                errors["name"] = "name_required"
+            elif number in window_inputs:
+                errors["input"] = "sensor_input_window"
+            elif number in taken:
+                errors["input"] = "sensor_input_in_use"
+            elif scenario == SCENARIO_PRESENCE_OUTPUT and not output:
+                errors["output"] = "sensor_output_required"
+            elif scenario != SCENARIO_KEEP:
+                client = ScenarioClient(self.hass, self._devices[0].get("device_id"))
+                try:
+                    error = await async_write_sensor_scenario(
+                        client, number, user_input["contact"], scenario, output, time_s
+                    )
+                finally:
+                    client.async_stop()
+                if error:
+                    errors["base"] = error
+            if not errors:
+                sensor = {
+                    "id": current.get("id") or uuid.uuid4().hex[:8],
+                    "name": user_input["name"].strip(),
+                    "input": number,
+                    "contact": user_input["contact"],
+                    "device_class": user_input["device_class"],
+                    "count": int(user_input.get("count") or 1),
+                }
+                if scenario == SCENARIO_PRESENCE_OUTPUT:
+                    sensor.update({"output": output, "time": time_s})
+                if self._sensor_index is None:
+                    sensors.append(sensor)
+                else:
+                    sensors[self._sensor_index] = sensor
+                self._sensor_index = None
+                return self._save_options()
+        return self.async_show_form(
+            step_id="sensor",
+            data_schema=self.add_suggested_values_to_schema(input_sensor_schema(current), user_input)
+            if user_input
+            else input_sensor_schema(current),
+            errors=errors,
+            description_placeholders={"controller": self._devices[0].get("alias") or ""},
+        )
+
+    ## @brief Lets the user choose a configured input sensor for deletion.
+    async def async_step_delete_sensor(self, user_input=None):
+        """Choose an existing input sensor to delete."""
+        if not self._devices[0].get("input_sensors"):
+            return self.async_abort(reason="no_sensors_configured")
+        if user_input is not None:
+            self._sensor_index = int(user_input["sensor"])
+            return await self.async_step_confirm_delete_sensor()
+        return self.async_show_form(
+            step_id="delete_sensor",
+            data_schema=vol.Schema({vol.Required("sensor"): vol.In(self._sensor_choices())}),
+        )
+
+    ## @brief Confirms deletion and removes the sensor device.
+    #  The scenario on the controller is left as it is.
+    async def async_step_confirm_delete_sensor(self, user_input=None):
+        """Confirm and delete the selected input sensor."""
+        sensors = self._devices[0]["input_sensors"]
+        sensor = sensors[self._sensor_index]
+        if user_input is not None and user_input["confirm"]:
+            device_id = self._devices[0].get("device_id")
+            device = find_device(self.hass, self.config_entry.entry_id, f"{device_id}_input_{sensor['id']}")
+            if device is not None:
+                dr.async_get(self.hass).async_remove_device(device.id)
+            sensors.pop(self._sensor_index)
+            self._sensor_index = None
+            return self._save_options()
+        return self.async_show_form(
+            step_id="confirm_delete_sensor",
+            data_schema=vol.Schema({vol.Required("confirm", default=False): bool}),
+            description_placeholders={"name": sensor["name"]},
         )
 
     ## @brief Closes the options flow without changing the working data.
