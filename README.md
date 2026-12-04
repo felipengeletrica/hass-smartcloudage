@@ -446,7 +446,7 @@ data:
 
 ## Sensores de alarme e contato
 
-Disponível a partir da 1.6.0-beta.1. Um sensor ligado numa entrada da controladora vira uma entidade
+Disponível a partir da 1.6.0. Um sensor ligado numa entrada da controladora vira uma entidade
 **`binary_sensor`**: sensor infravermelho de alarme (IVP), reed de porta ou janela, detector de fumaça ou outro
 contato seco.
 
