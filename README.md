@@ -3,7 +3,7 @@
 [![Tests](https://github.com/felipengeletrica/hass-smartcloudage/actions/workflows/tests.yml/badge.svg)](https://github.com/felipengeletrica/hass-smartcloudage/actions/workflows/tests.yml)
 [![HACS](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz/)
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2025.8.3%2B-18BCF2.svg)](https://www.home-assistant.io/)
-[![Version](https://img.shields.io/badge/version-1.3.1-blue.svg)](https://github.com/felipengeletrica/hass-smartcloudage/releases)
+[![Version](https://img.shields.io/badge/version-1.7.0-blue.svg)](https://github.com/felipengeletrica/hass-smartcloudage/releases)
 
 Integração MQTT da **SmartCloudAge** para controle, medição e diagnóstico de controladoras no Home Assistant.
 
@@ -15,6 +15,7 @@ A integração cria entidades para as saídas da controladora, medidores acumula
 - Controle de ar-condicionado pelo emissor infravermelho da controladora, com 15 marcas.
 - Controle remoto de TV pelo mesmo emissor (beta): Samsung, LG, Sony, Philips e Panasonic.
 - Janelas motorizadas e sensores de alarme ou contato nas entradas, inclusive vários sensores infravermelhos NF em série.
+- Controladora de demanda (firmware 2.0.15a+): potência, demanda projetada, limite, posto tarifário, estado de cada carga, inclusive fora da rede por consumo acima do declarado (firmware 2.0.17), e eventos para automações.
 - Leitura do estado atual das saídas via MQTT.
 - Cadastro de medidores de pulsos nos canais 1 a 16.
 - Medição acumulada de água e gás em `m³`.
@@ -488,6 +489,72 @@ Panel** arma e desarma, e uma automação liga a sirene e envia a notificação 
 alarme armado. Os atributos `input`, `contact`, `sensors_in_series` e `contact_closed` mostram a entrada, o tipo de
 contato e o nível atual do borne.
 
+## Controladora de demanda
+
+Disponível a partir da 1.6.0; o estado **fora da rede (excesso)** a partir da 1.7.0. A controladora de demanda roda na
+própria placa (comando 35, firmware **2.0.15a** ou superior; recomendado **2.0.17**): projeta a demanda média da
+janela de 15 min e desliga ou religa cargas para não passar do limite. A configuração (limite, tarifa, cargas,
+prioridades, tolerância) é feita no **SCA Command 1.5.34**; o Home Assistant mostra o estado e permite ajustes
+simples.
+
+Não há cadastro: a integração pergunta a cada controladora pelo comando 35 e cria as entidades das que respondem com
+pelo menos uma carga. Depois de reiniciar o Home Assistant, as entidades podem ficar **indisponíveis** por até 5 min,
+até a próxima consulta. O estado é lido a cada 15 s e também pelas respostas e eventos que passam no broker,
+inclusive os do SCA Command.
+
+### Entidades
+
+| Entidade | Tipo | O que mostra |
+|---|---|---|
+| Controle de demanda | `switch` | liga e desliga o controle |
+| Partida escalonada | `switch` | liga as cargas uma por vez ao ligar, gravar ou reiniciar |
+| Limite de demanda | `number` | limite em kW (só com tarifa fixa) |
+| Demanda: potência agora | `sensor` | potência medida agora |
+| Demanda projetada | `sensor` | média projetada para o fim da janela; atributos `percent_of_limit`, `window_energy_wh`, `window_elapsed_s`, `window_s` |
+| Limite de demanda agora | `sensor` | limite em vigor; atributos `contract_w`, `time_valid`, `holiday`, `mode` |
+| Posto tarifário | `sensor` | `peak`, `offpeak`, `safe` (relógio inválido) ou `legacy` (tarifa fixa) |
+| Cargas cortadas | `sensor` | quantas cargas a controladora desligou; atributos `loads`, `excess_loads`, `fault`, `events` |
+| Demanda: falha de medição | `binary_sensor` | medidor de entrada parado |
+| *carga* potência | `sensor` | potência medida da carga; atributos `output`, `meter_input`, `registered_power_w`, `priority`, `tolerance_pct` |
+| *carga* estado | `sensor` | estado da carga (tabela abaixo) |
+
+| Estado da carga | Significado |
+|---|---|
+| `on` / `off` | ligada / desligada |
+| `shed` | cortada pela controladora para não passar do limite |
+| `excess` | **fora da rede por excesso**: o medidor da carga marcou acima da potência declarada mais a tolerância por 30 s, e ela fica fora 15 min, mesmo com a demanda abaixo do limite (firmware 2.0.17b+) |
+| `override` | religada à mão: fica ligada até o fim da janela |
+| `starting` | esperando a partida escalonada |
+| `protected` | prioridade 0: medida, nunca cortada |
+| `unknown` | estado das saídas ainda não recebido |
+
+### Eventos
+
+Cada ação da controladora dispara o evento **`smartcloudage_demand`**, com `device_id`, `controller`, `event`, `out` e
+`load` (nome da carga). Valores de `event`: `shed`, `restore`, `max_off`, `fault_on`, `override`, `start`,
+`start_held`, `over` (saiu por excesso), `over_end` (fim do tempo fora), `fault`, `fault_cleared`, `config`,
+`enabled`, `disabled`.
+
+Exemplo: avisar quando uma carga sair da rede por consumo acima do declarado.
+
+```yaml
+automation:
+  - alias: Carga acima do declarado
+    triggers:
+      - trigger: event
+        event_type: smartcloudage_demand
+        event_data:
+          event: over
+    actions:
+      - action: notify.notify
+        data:
+          message: "{{ trigger.event.data.load }} passou do declarado e saiu da rede por 15 min."
+```
+
+Mudar o limite ou a partida escalonada pelo Home Assistant grava a configuração lida da placa com só esse campo
+alterado: tolerância, tempos de excesso e as demais cargas ficam como estavam. Gravar desliga as saídas das cargas, e
+elas voltam pela partida escalonada.
+
 ## Exemplo de painel
 
 ```yaml
@@ -565,7 +632,8 @@ Os testes cobrem:
 - recuperação do sinal;
 - detecção de reinicialização por uptime;
 - codificadores de ar-condicionado, comparados com a saída do SCA Command (`tests/fixtures/hvac_golden.tsv`);
-- termostato, confirmação do comando 32 e cadastro de ar-condicionado.
+- termostato, confirmação do comando 32 e cadastro de ar-condicionado;
+- controladora de demanda: decodificação do comando 35 e do `DEMAND_STATUS`, estados das cargas (inclusive `excess`), entidades e gravação do limite.
 
 Para regenerar a referência, rode no repositório do SCA Command `tools/ir-verify/gen_vectors.py` e o programa `tools/ir-verify/runner` (.NET 8) e junte cada vetor à linha correspondente da saída, separados por tabulação.
 
