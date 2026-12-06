@@ -90,6 +90,16 @@ def test_load_states_and_measurement():
     assert dp.managed_mask({**STATE, "enabled": 0}) == 0
 
 
+def test_load_off_for_excess():
+    """Firmware 2.0.17b+: a load in the "over" mask (also in "shed") is off for excess."""
+    loads = dp.loads(STATE)
+    excess = {**STATE, "over": 8}
+    assert dp.load_state(excess, loads[3], 0b0111) == dp.LOAD_EXCESS == "excess"
+    assert dp.load_state(excess, loads[0], 0b0111) == "on"
+    assert dp.shed_count(excess) == 1
+    assert dp.LOAD_EXCESS in dp.LOAD_STATES
+
+
 def test_switching_on_the_shed_load_goes_over_the_limit():
     projected, limit, risky = dp.projected_with(STATE, 4)
     # The load has no measurement yet (0 W): the registered 7.4 kW, weighted by what is left of the window.

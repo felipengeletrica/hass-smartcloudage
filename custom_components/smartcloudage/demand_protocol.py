@@ -30,6 +30,7 @@ _STATUS_INT = re.compile(r'"status"\s*:\s*"?(-?\d+)')
 PERIODS = ("peak", "offpeak", "safe", "legacy")
 
 ## Load states, in the order they are decided (@ref load_state).
+LOAD_EXCESS = "excess"        # off the line for using more than declared (firmware 2.0.17b+, "over" mask)
 LOAD_SHED = "shed"            # switched off by the controller
 LOAD_OVERRIDE = "override"    # switched back on by hand: kept on until the window ends
 LOAD_STARTING = "starting"    # waiting in the staggered start
@@ -37,7 +38,7 @@ LOAD_OFF = "off"
 LOAD_PROTECTED = "protected"  # priority 0: measured, never shed
 LOAD_ON = "on"
 LOAD_UNKNOWN = "unknown"      # output state not reported yet
-LOAD_STATES = (LOAD_SHED, LOAD_OVERRIDE, LOAD_STARTING, LOAD_OFF, LOAD_PROTECTED, LOAD_ON, LOAD_UNKNOWN)
+LOAD_STATES = (LOAD_EXCESS, LOAD_SHED, LOAD_OVERRIDE, LOAD_STARTING, LOAD_OFF, LOAD_PROTECTED, LOAD_ON, LOAD_UNKNOWN)
 
 
 def is_demand_response(raw: str) -> bool:
@@ -180,6 +181,8 @@ def load_state(state: dict | None, load: dict, outputs: int | None) -> str:
     """State of one load: the controller masks first, then the output reported by the controller."""
     out = int(load.get("out", 0))
     state = state or {}
+    if _bit(state.get("over", 0), out):  # also in "shed": checked first
+        return LOAD_EXCESS
     if _bit(state.get("shed", 0), out):
         return LOAD_SHED
     if _bit(state.get("override", 0), out):
