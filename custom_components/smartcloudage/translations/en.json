@@ -483,6 +483,7 @@
       },
       "demand_load_state": {
         "state": {
+          "excess": "Off the line (excess)",
           "shed": "Shed",
           "override": "Switched on by hand",
           "starting": "Waiting to start",

@@ -424,7 +424,9 @@ class DemandShedSensor(DemandEntity, SensorEntity):
         state = self.controller.state or {}
         return {
             "loads": [dp.load_label(load) for load in self.controller.loads()
-                      if dp.load_state(state, load, self.controller.outputs) == dp.LOAD_SHED],
+                      if dp.load_state(state, load, self.controller.outputs) in (dp.LOAD_SHED, dp.LOAD_EXCESS)],
+            "excess_loads": [dp.load_label(load) for load in self.controller.loads()
+                             if dp.load_state(state, load, self.controller.outputs) == dp.LOAD_EXCESS],
             "fault": bool(state.get("fault", 0)),
             "events": state.get("events"),
         }
@@ -457,11 +459,11 @@ class DemandLoadPowerSensor(DemandEntity, SensorEntity):
     def extra_state_attributes(self) -> dict:
         load = next((item for item in self.controller.loads() if int(item["out"]) == self._out), {})
         return {"output": self._out, "meter_input": load.get("in"), "registered_power_w": load.get("power_w"),
-                "priority": load.get("priority")}
+                "priority": load.get("priority"), "tolerance_pct": int(load.get("over_pct", 0))}
 
 
 class DemandLoadStateSensor(DemandEntity, SensorEntity):
-    """State of one load: on, off, shed, switched on by hand, waiting to start or protected."""
+    """State of one load: on, off, shed, off for excess, switched on by hand, waiting to start or protected."""
 
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_options = list(dp.LOAD_STATES)

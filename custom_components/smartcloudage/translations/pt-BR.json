@@ -483,6 +483,7 @@
       },
       "demand_load_state": {
         "state": {
+          "excess": "Fora da rede (excesso)",
           "shed": "Cortada",
           "override": "Religada à mão",
           "starting": "Aguardando partida",
