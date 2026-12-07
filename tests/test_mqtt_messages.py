@@ -86,3 +86,88 @@ async def test_pulse_counter_above_16_bits_is_not_truncated(hass):
 
     meter = next(e for e in added if isinstance(e, sensor.SmartCloudAgePulseSensor))
     assert meter.extra_state_attributes["raw_pulses"] == 70321
+
+
+# -- CBIT (firmware 2.0.18b+) --------------------------------------------------
+def _health(entities):
+    return next(e for e in entities if isinstance(e, sensor.SmartCloudAgeHealthSensor))
+
+
+async def test_cbit_unknown_until_reported(hass):
+    entities, callback = await _setup(sensor, hass)
+
+    await callback(_msg(KEEPALIVE))  # firmware without CBIT
+
+    assert _health(entities).native_value is None
+
+
+async def test_cbit_summary_from_keepalive_envelope(hass):
+    entities, callback = await _setup(sensor, hass)
+    data = json.loads(KEEPALIVE)
+    data["cbit"] = {"st": 1, "f": 1 << 6}
+
+    await callback(_msg(json.dumps(data)))
+
+    health = _health(entities)
+    assert health.native_value == "warning"
+    assert health.extra_state_attributes["faults"] == ["demand"]
+    assert health.extra_state_attributes["problem"] is True
+
+
+async def test_cbit_message_detail_and_event(hass):
+    entities, callback = await _setup(sensor, hass)
+    events = []
+    hass.bus.async_listen("smartcloudage_cbit", events.append)
+    cbit_msg = {
+        "message": "CBIT", "st": 1, "f": (1 << 0) | (1 << 8), "faults": ["cfg", "reset"],
+        "cfg_in": 1 << 15, "cfg_srv": 0, "heap": 90000, "in_scan": 0, "in_slow": 0, "ota": 0,
+        "rst": "TASK_WDT", "boots": 12, "panics": 0, "wdts": 1, "brownouts": 0, "changes": 1,
+    }
+    payload = {"product": 1, "device": DEVICE, "cbit": {"st": 1, "f": 257}, "message": cbit_msg}
+
+    await callback(_msg(json.dumps(payload)))
+    await hass.async_block_till_done()
+
+    health = _health(entities)
+    attrs = health.extra_state_attributes
+    assert health.native_value == "warning"
+    assert attrs["faults"] == ["cfg", "reset"]
+    assert attrs["cfg_inputs"] == 1 << 15
+    assert attrs["reset_reason"] == "TASK_WDT"
+    assert attrs["watchdogs"] == 1
+    assert len(events) == 1
+    assert events[0].data["faults"] == ["cfg", "reset"]
+    assert events[0].data["state"] == "warning"
+
+
+async def test_cbit_back_to_ok(hass):
+    entities, callback = await _setup(sensor, hass)
+    data = json.loads(KEEPALIVE)
+    data["cbit"] = {"st": 2, "f": 1 << 1}
+    await callback(_msg(json.dumps(data)))
+    assert _health(entities).native_value == "failure"
+
+    data["cbit"] = {"st": 0, "f": 0}
+    await callback(_msg(json.dumps(data)))
+
+    health = _health(entities)
+    assert health.native_value == "ok"
+    assert health.extra_state_attributes["faults"] == []
+    assert health.extra_state_attributes["problem"] is False
+
+
+async def test_pbit_message_sets_health_attributes(hass):
+    entities, callback = await _setup(sensor, hass)
+    pbit_msg = {"message": "PBIT", "st": 1, "f": 1 << 5, "faults": ["oled"], "ms": 38,
+                "app": "app0", "flash": 4194304, "enc": 0, "rst": "POWERON"}
+    payload = {"product": 1, "device": DEVICE, "cbit": {"st": 1, "f": 1 << 9}, "message": pbit_msg}
+
+    await callback(_msg(json.dumps(payload)))
+
+    health = _health(entities)
+    attrs = health.extra_state_attributes
+    assert health.native_value == "warning"
+    assert attrs["faults"] == ["pbit"]
+    assert attrs["pbit_state"] == "warning"
+    assert attrs["pbit_faults"] == ["oled"]
+    assert attrs["app_partition"] == "app0"

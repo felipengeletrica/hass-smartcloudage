@@ -23,6 +23,7 @@ A integração cria entidades para as saídas da controladora, medidores acumula
 - Contadores genéricos com unidade configurável.
 - Conversão do contador bruto por fator e offset.
 - Sensores de diagnóstico de RSSI e uptime por controladora.
+- Sensor **Saúde** por controladora (CBIT, autoavaliação contínua da placa, firmware 2.0.18b+): `ok`, `warning` ou `failure`, com as falhas por nome.
 - Alarmes de sinal Wi-Fi ruim ou crítico nos logs.
 - Registro da recuperação do sinal sem repetição excessiva.
 - Detecção de possível reinicialização pela queda do uptime.
@@ -207,6 +208,73 @@ Para acompanhar os eventos:
 ```bash
 docker compose logs -f homeassistant \
   | grep -Ei "smartcloudage|wifi|rssi|uptime|restarted"
+```
+
+## Saúde da controladora (CBIT)
+
+Com firmware 2.0.18b ou mais novo, a controladora se avalia a cada 10 s. A integração cria por controladora o sensor de diagnóstico **Saúde** (`sensor.<controladora>_saude`), com os estados:
+
+| Estado | Significado |
+|---|---|
+| `ok` | nenhuma falha |
+| `warning` | atenção: a placa funciona, mas algo merece olhar |
+| `failure` | falha: uma função da placa está comprometida (sistema de arquivos, leitura das entradas ou memória crítica) |
+
+Com firmware antigo o sensor fica desconhecido.
+
+Atributos:
+
+| Atributo | Conteúdo |
+|---|---|
+| `faults` | falhas ativas por nome (lista abaixo) |
+| `fault_mask` | máscara de bits |
+| `problem` | `true` fora de `ok` |
+| `cfg_inputs`, `cfg_servers` | entradas/servidores que voltaram ao padrão no boot (máscara) |
+| `heap` | memória livre (B) |
+| `input_scan_failures`, `input_slow` | contadores da leitura das entradas desde o boot |
+| `ota_result` | resultado da última OTA que falhou (0: nenhuma) |
+| `reset_reason` | motivo do último reinício (`POWERON`, `SW`, `PANIC`, `TASK_WDT`, `BROWNOUT`...) |
+| `boots`, `panics`, `watchdogs`, `brownouts` | reinícios contados pela placa |
+
+Os atributos do detalhe chegam com a mensagem `CBIT`. Ela é enviada quando o estado muda e quando a controladora conecta ao broker.
+
+| Falha | Nível | O que indica |
+|---|---|---|
+| `cfg` | atenção | configuração de entrada ou servidor ilegível no boot, voltou ao padrão |
+| `fs` | falha | sistema de arquivos não montado |
+| `rtc` | atenção | relógio fora do barramento ou hora inválida |
+| `in_scan` | falha | erro na leitura das entradas (I2C), nos últimos 5 min |
+| `in_slow` | atenção | entrada lida com atraso, nos últimos 5 min |
+| `heap` | atenção / falha | memória livre baixa (< 16 KB / < 8 KB) |
+| `demand` | atenção | medidor de entrada da demanda sem pulsos |
+| `ota` | atenção | a última atualização falhou |
+| `reset` | atenção | reinício anormal (travamento, watchdog ou queda de tensão) na última hora |
+| `pbit` | atenção / falha | o teste de partida não deu OK (veja `pbit_faults`) |
+
+O **teste de partida (PBIT)** roda uma vez no boot. A mensagem `PBIT` é enviada ao conectar e acrescenta ao sensor Saúde os atributos:
+- `pbit_state`: `ok`, `warning` ou `failure`;
+- `pbit_faults`: lista das falhas.
+  - Falham a placa: `in_exp_a`/`in_exp_b` (expansores de entrada) e `out_exp_a`/`out_exp_b` (expansores de saída), `fs`, `nvs`, `part` e `enc`.
+  - Só pedem atenção: `rtc`, `oled` e `cfg`.
+- `pbit_ms`: duração do teste;
+- `app_partition`: partição em execução;
+- `flash_encrypted`: se o flash está criptografado.
+
+Cada mensagem `CBIT` também dispara o evento `smartcloudage_cbit` (`device_id`, `controller`, `state`, `faults`, `cfg_inputs`, `cfg_servers`). Exemplo de automação:
+
+```yaml
+automation:
+  - alias: Aviso de saúde da controladora
+    trigger:
+      - platform: event
+        event_type: smartcloudage_cbit
+    condition: "{{ trigger.event.data.state != 'ok' }}"
+    action:
+      - service: notify.notify
+        data:
+          message: >
+            {{ trigger.event.data.controller }}: {{ trigger.event.data.state }}
+            ({{ trigger.event.data.faults | join(', ') }})
 ```
 
 ## Exemplo de payload

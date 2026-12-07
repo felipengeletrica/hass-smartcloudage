@@ -11,6 +11,7 @@ from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, Sen
 from homeassistant.const import EntityCategory, UnitOfEnergy, UnitOfPower, UnitOfTime, UnitOfVolume
 
 from .air_conditioner import is_ir_response
+from . import cbit
 from . import demand_protocol as dp
 from .demand import DemandEntity
 from .window import is_scenario_response
@@ -86,7 +87,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
     devices = entry.options.get("devices", entry.data.get("devices", []))
     entities_by_device: dict[str, dict[int, SmartCloudAgePulseSensor]] = {}
     diagnostics_by_device: dict[
-        str, tuple[SmartCloudAgeRSSISensor, SmartCloudAgeUptimeSensor]
+        str, tuple[SmartCloudAgeRSSISensor, SmartCloudAgeUptimeSensor, SmartCloudAgeHealthSensor]
     ] = {}
     entities = []
 
@@ -98,8 +99,9 @@ async def async_setup_entry(hass, entry, async_add_entities):
         channel_entities = entities_by_device.setdefault(device_id, {})
         rssi_entity = SmartCloudAgeRSSISensor(device_id, alias)
         uptime_entity = SmartCloudAgeUptimeSensor(device_id, alias)
-        diagnostics_by_device[device_id] = (rssi_entity, uptime_entity)
-        entities.extend((rssi_entity, uptime_entity))
+        health_entity = SmartCloudAgeHealthSensor(device_id, alias)
+        diagnostics_by_device[device_id] = (rssi_entity, uptime_entity, health_entity)
+        entities.extend((rssi_entity, uptime_entity, health_entity))
         for meter in device.get("meters", []):
             channel = int(meter["channel"])
             entity = SmartCloudAgePulseSensor(device_id, alias, meter)
@@ -126,7 +128,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
             if configured is None:
                 return
 
-            rssi_entity, uptime_entity = diagnostics_by_device[device_id]
+            rssi_entity, uptime_entity, health_entity = diagnostics_by_device[device_id]
             rssi = _first_numeric(data, ("Wifi_db", "wifi_db", "RSSI", "rssi"))
             if rssi is not None:
                 rssi_entity.update_rssi(round(rssi))
@@ -134,6 +136,24 @@ async def async_setup_entry(hass, entry, async_add_entities):
             uptime = _first_numeric(data, ("uptime", "Uptime", "UPTIME"))
             if uptime is not None and uptime >= 0:
                 uptime_entity.update_uptime(round(uptime))
+
+            # CBIT (2.0.18b+): summary in every envelope, detail in the CBIT message.
+            detail = cbit.from_message(data)
+            if detail is not None:
+                health_entity.update_detail(detail)
+                hass.bus.async_fire(
+                    cbit.EVENT_CBIT,
+                    {"device_id": device_id, "controller": health_entity.alias, "state": cbit.state_of(detail["status"]),
+                     "faults": detail["faults"], "cfg_inputs": detail["cfg_inputs"],
+                     "cfg_servers": detail["cfg_servers"]},
+                )
+            else:
+                summary = cbit.from_envelope(data)
+                if summary is not None:
+                    health_entity.update_summary(*summary)
+            pbit = cbit.from_pbit(data)
+            if pbit is not None:
+                health_entity.update_pbit(pbit)
 
             if str(data.get("message", "")).upper() != "PULSE_SENSOR":
                 return
@@ -272,6 +292,93 @@ class SmartCloudAgeUptimeSensor(SmartCloudAgeDiagnosticSensor):
             )
         self._attr_native_value = uptime
         self.async_write_ha_state()
+
+
+## @brief Controller self-test (CBIT, firmware 2.0.18b+): ok, warning or failure.
+class SmartCloudAgeHealthSensor(SmartCloudAgeDiagnosticSensor):
+    """Controller health from its continuous built-in test (CBIT)."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = list(cbit.STATES)
+    _attr_translation_key = "cbit"
+
+    def __init__(self, device_id: str, alias: str) -> None:
+        ## @brief Initializes a controller health sensor (unknown until the first report).
+        #  @param device_id Unique controller identifier.
+        #  @param alias Human-readable controller name.
+        super().__init__(device_id, alias)
+        self._attr_name = f"{alias} Saúde"
+        self._attr_unique_id = f"smartcloudage_{device_id}_cbit"
+        self._mask: int | None = None
+        self._detail: dict[str, Any] | None = None
+        self._pbit: dict[str, Any] | None = None
+
+    @property
+    def alias(self) -> str:
+        """Controller name, for events."""
+        return self._alias
+
+    @property
+    def extra_state_attributes(self):
+        """Faults by name and the last CBIT detail."""
+        attrs: dict[str, Any] = {
+            "faults": cbit.names_of(self._mask) if self._mask is not None else [],
+            "fault_mask": self._mask,
+            "problem": self._attr_native_value not in (None, "ok"),
+        }
+        if self._detail is not None:
+            attrs.update({k: v for k, v in self._detail.items() if k not in ("status", "mask", "faults")})
+        if self._pbit is not None:
+            attrs.update(self._pbit)
+        return attrs
+
+    ## @brief Applies a PBIT message (power-on self-test result).
+    #  @param detail Output of cbit.from_pbit().
+    def update_pbit(self, detail: dict[str, Any]) -> None:
+        """Keep the boot self-test result as attributes."""
+        if detail["pbit_state"] != "ok":
+            _LOGGER.warning("SmartCloudAge %s PBIT %s: %s", self._alias, detail["pbit_state"],
+                            ", ".join(detail["pbit_faults"]) or "-")
+        self._pbit = detail
+        self.async_write_ha_state()
+
+    ## @brief Applies the summary of a message envelope.
+    #  @param status 0 OK, 1 warning, 2 failure.
+    #  @param mask Fault bitmask.
+    def update_summary(self, status: int, mask: int) -> None:
+        """Update from the "cbit" envelope field; writes only on change."""
+        state = cbit.state_of(status)
+        if state == self._attr_native_value and mask == self._mask:
+            return
+        self._log_transition(state, mask)
+        self._attr_native_value = state
+        self._mask = mask
+        self.async_write_ha_state()
+
+    ## @brief Applies a CBIT message.
+    #  @param detail Output of cbit.from_message().
+    def update_detail(self, detail: dict[str, Any]) -> None:
+        """Update from the CBIT message (always writes: the detail may change)."""
+        state = cbit.state_of(detail["status"])
+        self._log_transition(state, detail["mask"])
+        self._attr_native_value = state
+        self._mask = detail["mask"]
+        self._detail = detail
+        self.async_write_ha_state()
+
+    ## @brief Logs a health change of the controller.
+    #  @param state New state.
+    #  @param mask New fault mask.
+    def _log_transition(self, state: str, mask: int) -> None:
+        if state == self._attr_native_value and mask == self._mask:
+            return
+        faults = ", ".join(cbit.names_of(mask)) or "-"
+        if state == "failure":
+            _LOGGER.error("SmartCloudAge %s CBIT failure: %s", self._alias, faults)
+        elif state == "warning":
+            _LOGGER.warning("SmartCloudAge %s CBIT warning: %s", self._alias, faults)
+        elif self._attr_native_value not in (None, "ok"):
+            _LOGGER.info("SmartCloudAge %s CBIT back to OK", self._alias)
 
 
 ## @brief Exposes an accumulated pulse counter as a native HA sensor.
