@@ -9,6 +9,7 @@ from typing import Any
 from homeassistant.components import mqtt
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.const import EntityCategory, UnitOfEnergy, UnitOfPower, UnitOfTime, UnitOfVolume
+from homeassistant.helpers import device_registry as dr
 
 from .air_conditioner import is_ir_response
 from . import cbit
@@ -113,6 +114,23 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
     async_add_entities(entities)
 
+    firmware_seen: dict[str, str] = {}
+
+    ## @brief Shows the firmware version from the message envelope on the controller device.
+    #  @param device_id Controller identifier.
+    #  @param data Decoded MQTT message.
+    def update_firmware(device_id: str, data: dict[str, Any]) -> None:
+        version = firmware_of(data)
+        if version is None or firmware_seen.get(device_id) == version:
+            return
+        registry = dr.async_get(hass)
+        device = registry.async_get_device(identifiers={(DOMAIN, device_id)})
+        if device is None:
+            return
+        firmware_seen[device_id] = version
+        if device.sw_version != version:
+            registry.async_update_device(device.id, sw_version=version)
+
     ## @brief Processes telemetry received from a configured MQTT controller.
     #  @param msg MQTT message containing JSON telemetry.
     async def message_received(msg):
@@ -128,6 +146,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
             if configured is None:
                 return
 
+            update_firmware(device_id, data)
             rssi_entity, uptime_entity, health_entity = diagnostics_by_device[device_id]
             rssi = _first_numeric(data, ("Wifi_db", "wifi_db", "RSSI", "rssi"))
             if rssi is not None:
@@ -175,6 +194,18 @@ async def async_setup_entry(hass, entry, async_add_entities):
             0,
         )
         entry.async_on_unload(unsubscribe)
+
+
+## @brief Firmware version in the envelope of spontaneous messages ("firmware": "2.0.18").
+#  @param data Decoded MQTT message.
+#  @return The version, or None when the message does not carry one.
+def firmware_of(data: dict[str, Any]) -> str | None:
+    """Return the firmware version carried by a controller message, if any."""
+    version = data.get("firmware")
+    if not isinstance(version, str):
+        return None
+    version = version.strip()
+    return version or None
 
 
 ## @brief Base class for controller diagnostic sensors.

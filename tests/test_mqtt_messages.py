@@ -171,3 +171,27 @@ async def test_pbit_message_sets_health_attributes(hass):
     assert attrs["pbit_state"] == "warning"
     assert attrs["pbit_faults"] == ["oled"]
     assert attrs["app_partition"] == "app0"
+
+
+async def test_keepalive_sets_firmware_version_on_controller(hass):
+    from homeassistant.helpers import device_registry as dr
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    entry = MockConfigEntry(domain="smartcloudage", entry_id="e1")
+    entry.add_to_hass(hass)
+    registry = dr.async_get(hass)
+    registry.async_get_or_create(config_entry_id="e1", identifiers={("smartcloudage", DEVICE)})
+    _, callback = await _setup(sensor, hass)
+
+    await callback(_msg(KEEPALIVE))
+    assert registry.async_get_device(identifiers={("smartcloudage", DEVICE)}).sw_version == "2.0.5"
+
+    await callback(_msg(KEEPALIVE.replace("2.0.5", "2.0.18")))
+    assert registry.async_get_device(identifiers={("smartcloudage", DEVICE)}).sw_version == "2.0.18"
+
+
+def test_firmware_of_ignores_missing_or_blank_version():
+    assert sensor.firmware_of({"firmware": " 2.0.18 "}) == "2.0.18"
+    assert sensor.firmware_of({"firmware": ""}) is None
+    assert sensor.firmware_of({"firmware": 18}) is None
+    assert sensor.firmware_of({}) is None
