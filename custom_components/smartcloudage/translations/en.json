@@ -492,6 +492,14 @@
           "on": "On",
           "unknown": "Unknown"
         }
+      },
+      "cbit": {
+        "name": "Health",
+        "state": {
+          "ok": "OK",
+          "warning": "Warning",
+          "failure": "Failure"
+        }
       }
     },
     "binary_sensor": {

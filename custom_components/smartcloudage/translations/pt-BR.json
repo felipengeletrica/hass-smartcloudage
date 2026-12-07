@@ -492,6 +492,14 @@
           "on": "Ligada",
           "unknown": "Desconhecido"
         }
+      },
+      "cbit": {
+        "name": "Saúde",
+        "state": {
+          "ok": "OK",
+          "warning": "Atenção",
+          "failure": "Falha"
+        }
       }
     },
     "binary_sensor": {
