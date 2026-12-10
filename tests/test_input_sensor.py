@@ -82,7 +82,7 @@ def test_build_sensors_skips_invalid(hass):
 
 def test_presence_scenario_inverts_nc_contacts():
     scenario = sensor_scenario(12, CONTACT_NC, SCENARIO_PRESENCE_OUTPUT, output=12, time_s=30)
-    assert scenario == {"index": 12, "output": 1 << 11, "type": 3, "time_ms": 30000, "debounce": 200, "invert": 1}
+    assert scenario == {"index": 12, "output": 1 << 11, "type": 3, "time_ms": 30000, "debounce": 100, "invert": 1}
     assert sensor_scenario(5, CONTACT_NO, SCENARIO_PRESENCE_OUTPUT, output=1)["invert"] == 0
 
 
