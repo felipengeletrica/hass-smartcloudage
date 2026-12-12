@@ -11,11 +11,14 @@ from homeassistant.helpers.event import async_track_time_interval
 from .air_conditioner import build_air_conditioners
 from .demand import DEMAND_CACHE, REPROBE_INTERVAL, DemandController, async_probe
 from .input_sensor import build_input_sensors
+from .pwm import PWM_CACHE, PwmController
+from .pwm import async_probe as async_probe_pwm
+from .pwm_protocol import dimmer_channels as pwm_dimmer_channels
 from .tv_remote import build_tv_remotes
 from .window import build_windows
 
 DOMAIN = "smartcloudage"
-PLATFORMS = ["switch", "sensor", "climate", "remote", "button", "cover", "binary_sensor", "number"]
+PLATFORMS = ["switch", "sensor", "climate", "remote", "button", "cover", "binary_sensor", "number", "light"]
 SYNC_RTC_INTERVAL = 5
 CONFIG_DATE_TIME_ENUM = 9
 WRITE = 1
@@ -85,6 +88,25 @@ async def async_setup_entry(hass, entry):
         hass.async_create_task(controller.async_refresh())
         demand[device_id] = controller
     hass.data[DOMAIN][entry.entry_id]["demand"] = demand
+
+    # PWM dimmer (firmware 2.0.19j): a light per PWM output in dimmer mode, same cache-then-probe scheme.
+    pwm_cache = hass.data[DOMAIN].setdefault(PWM_CACHE, {})
+    pwm = {}
+    for device in devices:
+        device_id = device.get("device_id")
+        if device_id not in pwm_cache or not pwm_dimmer_channels(pwm_cache[device_id]):
+            continue
+        controller = PwmController(hass, device_id, device.get("alias") or device_id, device.get("signature"))
+        controller.state = pwm_cache[device_id]
+        controller.cache = pwm_cache
+        # Output switched to or from dimmer mode (here or in the SCA Command): rebuild the entities.
+        controller.on_layout_change = lambda: hass.config_entries.async_schedule_reload(entry.entry_id)
+        await controller.async_start()
+        controller.start_polling()
+        hass.async_create_task(controller.async_refresh())
+        pwm[device_id] = controller
+    hass.data[DOMAIN][entry.entry_id]["pwm"] = pwm
+    pwm_rest = [device for device in devices if device.get("device_id") and device.get("device_id") not in pwm]
     silent = [device for device in devices if device.get("device_id") and device.get("device_id") not in cache]
 
     # The controller device must exist before the platforms load: the A/Cs, TVs and
@@ -143,6 +165,19 @@ async def async_setup_entry(hass, entry):
         if found:
             hass.config_entries.async_schedule_reload(entry.entry_id)
 
+    ## @brief Asks the controllers without dimmer lights; reloads when one got a dimmer output.
+    async def probe_pwm(_now=None):
+        nonlocal pwm_rest
+        if not pwm_rest:
+            return
+        found, pwm_rest = await async_probe_pwm(hass, pwm_rest)
+        for controller in found.values():
+            pwm_cache[controller.device_id] = controller.state
+        if found:
+            hass.config_entries.async_schedule_reload(entry.entry_id)
+
+    entry.async_create_background_task(hass, probe_pwm(), "smartcloudage pwm probe")
+    entry.async_on_unload(async_track_time_interval(hass, probe_pwm, REPROBE_INTERVAL))
     entry.async_create_background_task(hass, probe_demand(), "smartcloudage demand probe")
     entry.async_on_unload(async_track_time_interval(hass, probe_demand, REPROBE_INTERVAL))
     return True
@@ -160,6 +195,8 @@ async def async_unload_entry(hass, entry):
         for sender in data.get("ir_senders", {}).values():
             sender.async_stop()
         for controller in data.get("demand", {}).values():
+            controller.async_stop()
+        for controller in data.get("pwm", {}).values():
             controller.async_stop()
     return unloaded
 

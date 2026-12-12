@@ -506,11 +506,19 @@
     "binary_sensor": {
       "demand_fault": {
         "name": "Demanda: falha de medição"
+      },
+      "pwm_conflict": {
+        "name": "PWM{channel}: conflito com o IR"
       }
     },
     "number": {
       "demand_limit_setting": {
         "name": "Limite de demanda"
+      }
+    },
+    "light": {
+      "pwm_light": {
+        "name": "Fita LED PWM{channel}"
       }
     }
   },

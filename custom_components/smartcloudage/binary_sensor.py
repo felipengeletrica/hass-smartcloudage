@@ -17,6 +17,8 @@ from homeassistant.helpers.restore_state import RestoreEntity
 from .air_conditioner import DOMAIN
 from .input_sensor import CONTACT_NC, InputSensor, inputs_from_message
 from .demand import DemandEntity
+from . import pwm_protocol as pp
+from .pwm import PwmEntity
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -27,6 +29,12 @@ async def async_setup_entry(hass, entry, async_add_entities):
     entities = [SmartCloudAgeInputSensor(sensor) for sensor in sensors]
     demand = hass.data[DOMAIN][entry.entry_id].get("demand", {})
     entities.extend(DemandFaultSensor(controller) for controller in demand.values())
+    pwm = hass.data[DOMAIN][entry.entry_id].get("pwm", {})
+    entities.extend(
+        PwmConflictSensor(controller, number)
+        for controller in pwm.values()
+        for number in pp.dimmer_channels(controller.state)
+    )
     async_add_entities(entities)
 
 
@@ -96,3 +104,37 @@ class DemandFaultSensor(DemandEntity, BinarySensorEntity):
     @property
     def is_on(self):
         return bool(int((self.controller.state or {}).get("fault", 0)))
+
+
+class PwmConflictSensor(PwmEntity, BinarySensorEntity):
+    """IR x dimmer conflict of a PWM output (firmware 2.0.19j): on while the board reports one.
+
+    ``conflict`` is the worst case: ``ir_owned`` (the IR took the output since the boot, dimmer after a
+    reboot), ``ir_frames`` (saved IR frames use the GPIO and no longer transmit) or ``ir_refused`` (IR
+    transmissions refused on it since the boot, code -13).
+    """
+
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+    _attr_translation_key = "pwm_conflict"
+
+    def __init__(self, controller, number: int) -> None:
+        self._init_pwm(controller, number, "conflict")
+
+    @property
+    def available(self) -> bool:
+        return self.controller.available and self.ch is not None
+
+    @property
+    def is_on(self) -> bool:
+        return bool(pp.conflict(self.ch))
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        ch = self.ch or {}
+        return {
+            "conflict": pp.conflict(ch) or None,
+            "gpio": ch.get("gpio"),
+            "ir_frames": ch.get("ir_frames") or [],
+            "ir_refused": ch.get("ir_refused", 0),
+            "reboot_pending": bool(ch.get("reboot")),
+        }
