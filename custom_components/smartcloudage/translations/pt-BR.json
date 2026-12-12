@@ -473,6 +473,7 @@
         "name": "Posto tarifário",
         "state": {
           "peak": "Ponta",
+          "intermediate": "Intermediário",
           "offpeak": "Fora de ponta",
           "safe": "Sem hora válida (menor limite)",
           "legacy": "Limite fixo"

@@ -27,7 +27,8 @@ _RESPONSE_35 = re.compile(r'"response"\s*:\s*\{\s*"type"\s*:\s*\d+\s*,\s*"comman
 _STATUS_INT = re.compile(r'"status"\s*:\s*"?(-?\d+)')
 
 ## Values of the "period" field (tariff period in use).
-PERIODS = ("peak", "offpeak", "safe", "legacy")
+## "intermediate": Hora Certa tariff (firmware 2.0.19i), before and after the peak.
+PERIODS = ("peak", "intermediate", "offpeak", "safe", "legacy")
 
 ## Load states, in the order they are decided (@ref load_state).
 LOAD_EXCESS = "excess"        # off the line for using more than declared (firmware 2.0.17b+, "over" mask)
