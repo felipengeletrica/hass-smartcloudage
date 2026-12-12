@@ -3,9 +3,11 @@
 from datetime import datetime, timedelta
 import json
 import logging
+import re
 
 from homeassistant.components import mqtt
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_time_interval
 
 from .air_conditioner import build_air_conditioners
@@ -91,6 +93,21 @@ async def async_setup_entry(hass, entry):
 
     # PWM dimmer (firmware 2.0.19j): a light per PWM output in dimmer mode, same cache-then-probe scheme.
     pwm_cache = hass.data[DOMAIN].setdefault(PWM_CACHE, {})
+    # After a restart of Home Assistant the cache is empty: the lights already in the entity registry
+    # come back at once (state read right after), instead of waiting for the probe.
+    entity_registry = er.async_get(hass)
+    for device in devices:
+        device_id = device.get("device_id")
+        if not device_id or device_id in pwm_cache:
+            continue
+        pattern = re.compile(rf"^smartcloudage_{re.escape(device_id)}_pwm(\d+)_light$")
+        known = sorted(
+            int(m.group(1))
+            for ent in er.async_entries_for_config_entry(entity_registry, entry.entry_id)
+            if (m := pattern.match(ent.unique_id or ""))
+        )
+        if known:
+            pwm_cache[device_id] = {"ch": [{"ch": number, "mode": "dimmer"} for number in known]}
     pwm = {}
     for device in devices:
         device_id = device.get("device_id")

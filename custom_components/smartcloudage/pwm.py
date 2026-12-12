@@ -48,6 +48,7 @@ class PwmController:
         self._pending: asyncio.Future | None = None
         self._listeners: list[Callable[[], None]] = []
         self._unsubscribe: list[Callable[[], None]] = []
+        self._subscribed = False
         self.on_layout_change: Callable[[], None] | None = None
         self.cache: dict | None = None
 
@@ -72,11 +73,12 @@ class PwmController:
             listener()
 
     async def async_start(self) -> bool:
-        if not self._unsubscribe:
+        if not self._subscribed:
             try:
                 self._unsubscribe.append(
                     await mqtt.async_subscribe(self.hass, f"+/{self.device_id}/#", self._message_received, 0)
                 )
+                self._subscribed = True
             except HomeAssistantError as err:
                 _LOGGER.debug("SmartCloudAge %s: brilho PWM sem MQTT (%s)", self.alias, err)
                 return False
@@ -89,6 +91,7 @@ class PwmController:
         for unsubscribe in self._unsubscribe:
             unsubscribe()
         self._unsubscribe.clear()
+        self._subscribed = False
 
     async def _async_poll(self, _now) -> None:
         await self.async_refresh()
@@ -135,7 +138,9 @@ class PwmController:
             self.on_layout_change()
 
     async def async_refresh(self) -> bool:
-        """Reads the state now (command 38 READ)."""
+        """Reads the state now (command 38 READ). Subscribes first if MQTT was not ready at setup."""
+        if not await self.async_start():
+            return False
         if await self._async_request(pp.READ, {}) is None:
             self._misses += 1
             if self.available and self._misses >= MISSES_UNTIL_UNAVAILABLE:
@@ -155,6 +160,14 @@ class PwmController:
             _LOGGER.warning("SmartCloudAge %s: brilho PWM recusado (%s)", self.alias, self.last_error)
             self._notify()
             return False
+        # The answer comes at the start of a fade: read again when it ends, so "now" is right.
+        fade = int(payload.get("fade_ms") or 0)
+        if fade > 0:
+            async def _after_fade() -> None:
+                await asyncio.sleep(fade / 1000 + 0.3)
+                await self.async_refresh()
+
+            self.hass.async_create_background_task(_after_fade(), f"smartcloudage pwm fade {self.device_id}")
         return True
 
 
