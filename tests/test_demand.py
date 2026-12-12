@@ -139,6 +139,16 @@ async def _setup_with_demand(hass, publish):
 
 
 @pytest.mark.parametrize("expected_lingering_timers", [True])
+async def test_hora_certa_intermediate_period(hass, mqtt_mock, mock_mqtt_publish):
+    """Hora Certa tariff (firmware 2.0.19i): the intermediate period is a known state."""
+    await _setup_with_demand(hass, mock_mqtt_publish)
+    async_fire_mqtt_message(hass, TOPIC, read_answer({**STATE, "period": "intermediate", "block": 1}))
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.smartcloudage_bancada_tariff_period").state == "intermediate"
+
+
+@pytest.mark.parametrize("expected_lingering_timers", [True])
 async def test_entities_follow_the_controller(hass, mqtt_mock, mock_mqtt_publish):
     await _setup_with_demand(hass, mock_mqtt_publish)
     async_fire_mqtt_message(hass, TOPIC, read_answer(STATE))
