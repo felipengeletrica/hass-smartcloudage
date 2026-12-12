@@ -630,6 +630,11 @@ elas voltam pela partida escalonada.
 Disponível a partir da 1.10.0, com firmware **2.0.19j** ou superior. As saídas **PWM1** (GPIO 26) e **PWM2**
 (GPIO 23) controlam o brilho de fitas de LED de 24 V pelos drivers da placa (comando 38).
 
+> [!CAUTION]
+> **NO MÁXIMO 24 V E 500 mA POR SAÍDA PWM.** Cada saída PWM suporta no máximo 500 mA (cerca de 12 W de fita em 24 V),
+> com carga de no máximo 24 V. Acima de 500 mA, ligue a fita pelo **amplificador de PWM da SmartCloudAge**. Ligar
+> diretamente na saída uma fita acima de 500 mA, ou alimentada com mais de 24 V, **poderá danificar o equipamento**.
+
 Não há cadastro. A saída aparece no Home Assistant quando está em **modo Brilho**, o que se escolhe no SCA Command
 (aba **Brilho PWM**) ou pelo comando 38. A integração consulta cada controladora e cria as entidades das saídas em
 modo Brilho. Depois de reiniciar o Home Assistant, elas voltam em cerca de 30 s. O estado é lido a cada 30 s, logo
