@@ -16,7 +16,7 @@ A integração cria entidades para as saídas da controladora, medidores acumula
 - Controle remoto de TV pelo mesmo emissor (beta): Samsung, LG, Sony, Philips e Panasonic.
 - Janelas motorizadas e sensores de alarme ou contato nas entradas, inclusive vários sensores infravermelhos NF em série.
 - Controladora de demanda (firmware 2.0.15a+): potência, demanda projetada, limite, posto tarifário (inclusive o intermediário da Tarifa Hora Certa, firmware 2.0.19i), estado de cada carga, inclusive fora da rede por consumo acima do declarado (firmware 2.0.17), e eventos para automações.
-- Brilho de fitas de LED de 24 V nas saídas PWM1 e PWM2 (firmware 2.0.19j): luz com brilho e transição, e alerta de conflito com o infravermelho.
+- Brilho de fitas de LED de 24 V nas saídas PWM1 e PWM2 (firmware 2.0.20 ou 2.0.19j): luz com brilho e transição, e alerta de conflito com o infravermelho.
 - Leitura do estado atual das saídas via MQTT.
 - Cadastro de medidores de pulsos nos canais 1 a 16.
 - Medição acumulada de água e gás em `m³`.
@@ -627,7 +627,7 @@ elas voltam pela partida escalonada.
 
 ## Fita de LED (brilho PWM)
 
-Disponível a partir da 1.10.0, com firmware **2.0.19j** ou superior. As saídas **PWM1** (GPIO 26) e **PWM2**
+Disponível a partir da 1.10.0, com firmware **2.0.20** (ou a Alpha 2.0.19j) ou superior. As saídas **PWM1** (GPIO 26) e **PWM2**
 (GPIO 23) controlam o brilho de fitas de LED de 24 V pelos drivers da placa (comando 38).
 
 > [!CAUTION]
