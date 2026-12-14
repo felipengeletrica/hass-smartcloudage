@@ -51,6 +51,7 @@
           "add_sensor": "Adicionar sensor de alarme ou contato",
           "edit_sensor": "Editar sensor",
           "delete_sensor": "Excluir sensor",
+          "led_strip": "Fita de LED (brilho PWM)",
           "finish": "Salvar e concluir"
         },
         "description": "Medidores de pulsos, aparelhos de ar-condicionado, TVs e janelas desta controladora."
@@ -255,6 +256,10 @@
         "data": {
           "confirm": "Confirmar exclusão"
         }
+      },
+      "led_strip": {
+        "title": "Fita de LED (brilho PWM)",
+        "description": "Estado das saídas PWM1 e PWM2 desta controladora. Cada saída em modo Brilho vira uma luz.\n\n{status}"
       }
     },
     "error": {

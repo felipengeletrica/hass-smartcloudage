@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from homeassistant.helpers import entity_registry as er
@@ -167,3 +167,49 @@ async def test_conflict_is_signalled(hass, mqtt_mock, mock_mqtt_publish):
     # A refused WRITE shows the board's code.
     async_fire_mqtt_message(hass, TOPIC, answer(owned, ok=0, error="ir_owned"))
     await hass.async_block_till_done()
+
+
+def test_status_text_asks_to_configure_first():
+    free = {**STATE, "ch": [ch(1, mode="off", owner="free"), ch(2, mode="off", owner="free")]}
+    text = pp.status_text(free, {}, [], pt=True)
+    assert "PWM1 (GPIO 26): livre" in text and "PWM2 (GPIO 23): livre" in text
+    assert "Nenhuma saída está em modo Brilho" in text and "Usar como brilho" in text
+    assert "24 V e 500 mA" in text
+    assert "No output is in brightness mode" in pp.status_text(free, {}, [], pt=False)
+
+
+def test_status_text_lists_lights_and_conflicts():
+    text = pp.status_text(STATE, {1: "light.fita"}, [], pt=True)
+    assert "PWM1 (GPIO 26): modo Brilho, 40 %, luz light.fita" in text
+    assert "Nenhuma saída" not in text
+    conflicted = {**STATE, "ch": [ch(1, conflict="ir_frames"), STATE["ch"][1]]}
+    assert "conflito com o infravermelho: ir_frames" in pp.status_text(conflicted, {1: "light.fita"}, [], pt=True)
+    assert "criando a luz agora" in pp.status_text(STATE, {1: None}, [1], pt=True)
+    assert "não respondeu" in pp.status_text(None, {}, [], pt=True)
+
+
+@pytest.mark.parametrize("expected_lingering_timers", [True])
+async def test_led_strip_menu_item_always_shown(hass, mqtt_mock, mock_mqtt_publish):
+    entry = await _setup_with_pwm(hass, mock_mqtt_publish)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert "led_strip" in result["menu_options"]
+    with patch("custom_components.smartcloudage.pwm.PwmController.async_refresh", AsyncMock(return_value=True)):
+        result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "led_strip"})
+    assert result["type"] == "form" and result["step_id"] == "led_strip"
+    status = result["description_placeholders"]["status"]
+    assert "PWM1 (GPIO 26)" in status and _entity(hass, "light", "1_light") in status
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] == "menu"
+
+
+@pytest.mark.parametrize("expected_lingering_timers", [True])
+async def test_output_leaving_dimmer_mode_drops_its_entities(hass, mqtt_mock, mock_mqtt_publish):
+    await _setup_with_pwm(hass, mock_mqtt_publish)
+    _entity(hass, "light", "1_light")
+    free = {**STATE, "ch": [ch(1, mode="off", owner="free", on=0, level=0), STATE["ch"][1]]}
+    async_fire_mqtt_message(hass, TOPIC, answer(free))  # layout changed: reload
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await hass.async_block_till_done()
+    registry = er.async_get(hass)
+    assert registry.async_get_entity_id("light", "smartcloudage", f"smartcloudage_{DEVICE}_pwm1_light") is None
+    assert registry.async_get_entity_id("binary_sensor", "smartcloudage", f"smartcloudage_{DEVICE}_pwm1_conflict") is None
