@@ -3,7 +3,7 @@
 [![Tests](https://github.com/felipengeletrica/hass-smartcloudage/actions/workflows/tests.yml/badge.svg)](https://github.com/felipengeletrica/hass-smartcloudage/actions/workflows/tests.yml)
 [![HACS](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz/)
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2025.8.3%2B-18BCF2.svg)](https://www.home-assistant.io/)
-[![Version](https://img.shields.io/badge/version-1.10.0-blue.svg)](https://github.com/felipengeletrica/hass-smartcloudage/releases)
+[![Version](https://img.shields.io/badge/version-1.11.0-blue.svg)](https://github.com/felipengeletrica/hass-smartcloudage/releases)
 
 Integração MQTT da **SmartCloudAge** para controle, medição e diagnóstico de controladoras no Home Assistant.
 
@@ -635,9 +635,14 @@ Disponível a partir da 1.10.0, com firmware **2.0.20** (ou a Alpha 2.0.19j) ou 
 > com carga de no máximo 24 V. Acima de 500 mA, ligue a fita pelo **amplificador de PWM da SmartCloudAge**. Ligar
 > diretamente na saída uma fita acima de 500 mA, ou alimentada com mais de 24 V, **poderá danificar o equipamento**.
 
-Não há cadastro. A saída aparece no Home Assistant quando está em **modo Brilho**, o que se escolhe no SCA Command
-(aba **Brilho PWM**) ou pelo comando 38. A integração consulta cada controladora e cria as entidades das saídas em
-modo Brilho. Depois de reiniciar o Home Assistant, elas voltam em cerca de 30 s. O estado é lido a cada 30 s, logo
+A saída aparece no Home Assistant quando está em **modo Brilho**, o que se escolhe no SCA Command (aba **Brilho PWM**,
+botão **Usar como brilho**) ou pelo comando 38. A integração consulta cada controladora e cria as entidades das saídas
+em modo Brilho.
+
+O item **Fita de LED (brilho PWM)** do menu **Configurar controladora** (1.11.0) aparece sempre. Ele lê a placa na hora e
+mostra o estado da PWM1 e da PWM2: livre (o infravermelho pode usar) ou modo Brilho, com o nível e a luz criada. Se
+nenhuma saída estiver em modo Brilho, ele avisa que antes é preciso configurar no SCA Command. Se uma saída já estiver
+em modo Brilho e a luz ainda não existir, ele cria a luz na hora, sem esperar a próxima consulta (até 5 min). Depois de reiniciar o Home Assistant, elas voltam em cerca de 30 s. O estado é lido a cada 30 s, logo
 depois de cada comando e ao fim de cada transição.
 
 ### Entidades
@@ -648,7 +653,8 @@ depois de cada comando e ao fim de cada transição.
 | PWM*n*: conflito com o IR | `binary_sensor` (problema) | ligado quando a placa informa um conflito entre o infravermelho e o brilho; atributos `conflict`, `gpio`, `ir_frames`, `ir_refused`, `reboot_pending` |
 
 Desligar guarda o último nível, e ligar sem brilho volta a ele. A luz fica **indisponível** enquanto o infravermelho
-ocupa a saída (é preciso reiniciar a placa) ou quando a saída sai do modo Brilho.
+ocupa a saída (é preciso reiniciar a placa). Quando a saída sai do modo Brilho, a luz e o sensor de conflito dela são
+removidos (1.11.0; antes ficavam indisponíveis).
 
 ### Conflito com o infravermelho
 

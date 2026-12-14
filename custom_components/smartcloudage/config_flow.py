@@ -34,6 +34,8 @@ from .input_sensor import (
     SCENARIO_PRESENCE_OUTPUT,
     async_write_sensor_scenario,
 )
+from .pwm import PWM_CACHE, PwmController
+from .pwm_protocol import dimmer_channels as pwm_dimmer_channels, status_text as pwm_status_text
 from .tv_codes import PRESETS as TV_PRESETS
 from .tv_remote import DEFAULT_PRESET as TV_DEFAULT_PRESET, tv_preset
 from .window import (
@@ -511,6 +513,7 @@ class SmartCloudAgeOptionsFlow(config_entries.OptionsFlow):
                 "add_sensor",
                 "edit_sensor",
                 "delete_sensor",
+                "led_strip",
                 "finish",
             ],
         )
@@ -1183,6 +1186,40 @@ class SmartCloudAgeOptionsFlow(config_entries.OptionsFlow):
     ## @brief Closes the options flow without changing the working data.
     #  @param user_input Unused menu input.
     #  @return Completed options entry.
+    async def async_step_led_strip(self, user_input=None):
+        """LED strip on PWM1/PWM2: shows the dimmer state; the outputs are set up in the SCA Command."""
+        if user_input is not None:
+            return await self.async_step_init()
+        device = self._devices[0]
+        device_id = device.get("device_id") or ""
+        entry_data = self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id, {})
+        controller = entry_data.get("pwm", {}).get(device_id)
+        temporary = controller is None
+        if temporary:
+            controller = PwmController(
+                self.hass, device_id, device.get("alias") or device_id, device.get("signature")
+            )
+        answered = await controller.async_refresh()
+        if temporary:
+            controller.async_stop()
+        state = controller.state if answered else None
+        registry = er.async_get(self.hass)
+        lights = {
+            number: registry.async_get_entity_id("light", DOMAIN, f"smartcloudage_{device_id}_pwm{number}_light")
+            for number in pwm_dimmer_channels(state)
+        }
+        missing = [number for number, entity_id in lights.items() if entity_id is None or temporary]
+        if missing:
+            # Configured in the SCA Command but no light yet: create it now instead of at the next probe.
+            self.hass.data.setdefault(DOMAIN, {}).setdefault(PWM_CACHE, {})[device_id] = state
+            self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
+        pt = (self.hass.config.language or "").lower().startswith("pt")
+        return self.async_show_form(
+            step_id="led_strip",
+            data_schema=vol.Schema({}),
+            description_placeholders={"status": pwm_status_text(state, lights, missing, pt)},
+        )
+
     async def async_step_finish(self, user_input=None):
         """Save unchanged options and close the flow."""
         return self._save_options()

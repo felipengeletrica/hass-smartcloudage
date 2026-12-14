@@ -15,7 +15,7 @@ from .demand import DEMAND_CACHE, REPROBE_INTERVAL, DemandController, async_prob
 from .input_sensor import build_input_sensors
 from .pwm import PWM_CACHE, PwmController
 from .pwm import async_probe as async_probe_pwm
-from .pwm_protocol import dimmer_channels as pwm_dimmer_channels
+from .pwm_protocol import channels as pwm_channels, dimmer_channels as pwm_dimmer_channels
 from .tv_remote import build_tv_remotes
 from .window import build_windows
 
@@ -108,6 +108,17 @@ async def async_setup_entry(hass, entry):
         )
         if known:
             pwm_cache[device_id] = {"ch": [{"ch": number, "mode": "dimmer"} for number in known]}
+    # Output that left dimmer mode (state read from the board, not rebuilt from the registry):
+    # drop its light and conflict sensor instead of leaving them unavailable for ever.
+    for device in devices:
+        device_id = device.get("device_id")
+        for ch in pwm_channels(pwm_cache.get(device_id)):
+            if ch.get("mode") == "dimmer" or "gpio" not in ch:
+                continue
+            for key, domain in (("light", "light"), ("conflict", "binary_sensor")):
+                unique_id = f"smartcloudage_{device_id}_pwm{ch['ch']}_{key}"
+                if entity_id := entity_registry.async_get_entity_id(domain, DOMAIN, unique_id):
+                    entity_registry.async_remove(entity_id)
     pwm = {}
     for device in devices:
         device_id = device.get("device_id")

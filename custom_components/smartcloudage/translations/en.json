@@ -51,6 +51,7 @@
           "add_sensor": "Add alarm or contact sensor",
           "edit_sensor": "Edit sensor",
           "delete_sensor": "Delete sensor",
+          "led_strip": "LED strip (PWM brightness)",
           "finish": "Save and finish"
         },
         "description": "Pulse meters, air conditioners, TVs and windows of this controller."
@@ -255,6 +256,10 @@
         "data": {
           "confirm": "Confirm deletion"
         }
+      },
+      "led_strip": {
+        "title": "LED strip (PWM brightness)",
+        "description": "State of the PWM1 and PWM2 outputs of this controller. A light appears for each output in brightness mode.\n\n{status}"
       }
     },
     "error": {

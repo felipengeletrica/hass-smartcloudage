@@ -112,3 +112,65 @@ def controllable(ch: dict | None) -> bool:
 
 def conflict(ch: dict | None) -> str:
     return str((ch or {}).get("conflict") or "")
+
+
+_GPIO = {1: 26, 2: 23}
+
+
+def status_text(state: dict | None, lights: dict[int, str | None], creating: list[int], pt: bool = True) -> str:
+    """Text of the "LED strip" step: state of PWM1/PWM2 and what to do.
+
+    @param state Answer of command 38 READ, or None when the controller did not answer.
+    @param lights Light entity of each dimmer output (None when not registered yet).
+    @param creating Dimmer outputs whose light is being created now.
+    @param pt Portuguese (True) or English.
+    """
+    if state is None:
+        return (
+            "A controladora não respondeu ao comando de brilho (38). Confira se ela está online e com "
+            "firmware 2.0.20 ou superior, e abra este item de novo."
+            if pt
+            else "The controller did not answer the brightness command (38). Check that it is online and "
+            "runs firmware 2.0.20 or later, then open this item again."
+        )
+    lines = []
+    for number in (1, 2):
+        ch = channel(state, number) or {}
+        gpio = ch.get("gpio", _GPIO[number])
+        head = f"PWM{number} (GPIO {gpio}): "
+        if ch.get("mode") == "dimmer":
+            if number in creating:
+                tail = "criando a luz agora" if pt else "creating the light now"
+            else:
+                tail = f"luz {lights.get(number)}" if pt else f"light {lights.get(number)}"
+            level = ch.get("level", 0)
+            body = (f"modo Brilho, {level} %, {tail}" if pt else f"brightness mode, {level} %, {tail}")
+            code = conflict(ch)
+            if code:
+                body += f" (conflito com o infravermelho: {code})" if pt else f" (infrared conflict: {code})"
+        else:
+            body = "livre (o infravermelho pode usar)" if pt else "free (the infrared may use it)"
+        lines.append(f"- {head}{body}")
+    text = "\n".join(lines)
+    if not dimmer_channels(state):
+        text += (
+            "\n\n**Nenhuma saída está em modo Brilho.** Antes, configure no SCA Command: aba **Brilho PWM**, "
+            "botão **Usar como brilho** na saída da fita. Use a saída que não tem o emissor infravermelho. "
+            "Depois abra este item de novo: a luz é criada na hora."
+            if pt
+            else "\n\n**No output is in brightness mode.** First set it up in the SCA Command: **Brilho PWM** "
+            "tab, **Usar como brilho** button on the strip's output. Use the output without the infrared "
+            "transmitter. Then open this item again: the light is created at once."
+        )
+    elif creating:
+        text += (
+            "\n\nA integração está recarregando: a luz aparece no dispositivo em alguns segundos."
+            if pt
+            else "\n\nThe integration is reloading: the light shows on the device in a few seconds."
+        )
+    text += (
+        "\n\n**No máximo 24 V e 500 mA por saída PWM.** Acima de 500 mA, use o amplificador de PWM da SmartCloudAge."
+        if pt
+        else "\n\n**At most 24 V and 500 mA per PWM output.** Above 500 mA, use the SmartCloudAge PWM amplifier."
+    )
+    return text
