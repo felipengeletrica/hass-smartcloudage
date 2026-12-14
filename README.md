@@ -3,7 +3,7 @@
 [![Tests](https://github.com/felipengeletrica/hass-smartcloudage/actions/workflows/tests.yml/badge.svg)](https://github.com/felipengeletrica/hass-smartcloudage/actions/workflows/tests.yml)
 [![HACS](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz/)
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2025.8.3%2B-18BCF2.svg)](https://www.home-assistant.io/)
-[![Version](https://img.shields.io/badge/version-1.7.0-blue.svg)](https://github.com/felipengeletrica/hass-smartcloudage/releases)
+[![Version](https://img.shields.io/badge/version-1.10.0-blue.svg)](https://github.com/felipengeletrica/hass-smartcloudage/releases)
 
 Integração MQTT da **SmartCloudAge** para controle, medição e diagnóstico de controladoras no Home Assistant.
 
@@ -15,7 +15,8 @@ A integração cria entidades para as saídas da controladora, medidores acumula
 - Controle de ar-condicionado pelo emissor infravermelho da controladora, com 15 marcas.
 - Controle remoto de TV pelo mesmo emissor (beta): Samsung, LG, Sony, Philips e Panasonic.
 - Janelas motorizadas e sensores de alarme ou contato nas entradas, inclusive vários sensores infravermelhos NF em série.
-- Controladora de demanda (firmware 2.0.15a+): potência, demanda projetada, limite, posto tarifário, estado de cada carga, inclusive fora da rede por consumo acima do declarado (firmware 2.0.17), e eventos para automações.
+- Controladora de demanda (firmware 2.0.15a+): potência, demanda projetada, limite, posto tarifário (inclusive o intermediário da Tarifa Hora Certa, firmware 2.0.19i), estado de cada carga, inclusive fora da rede por consumo acima do declarado (firmware 2.0.17), e eventos para automações.
+- Brilho de fitas de LED de 24 V nas saídas PWM1 e PWM2 (firmware 2.0.20 ou 2.0.19j): luz com brilho e transição, e alerta de conflito com o infravermelho.
 - Leitura do estado atual das saídas via MQTT.
 - Cadastro de medidores de pulsos nos canais 1 a 16.
 - Medição acumulada de água e gás em `m³`.
@@ -559,10 +560,10 @@ contato e o nível atual do borne.
 
 ## Controladora de demanda
 
-Disponível a partir da 1.6.0; o estado **fora da rede (excesso)** a partir da 1.7.0. A controladora de demanda roda na
+Disponível a partir da 1.6.0; o estado **fora da rede (excesso)** a partir da 1.7.0; o posto **intermediário** a partir da 1.9.0. A controladora de demanda roda na
 própria placa (comando 35, firmware **2.0.15a** ou superior; recomendado **2.0.17**): projeta a demanda média da
 janela de 15 min e desliga ou religa cargas para não passar do limite. A configuração (limite, tarifa, cargas,
-prioridades, tolerância) é feita no **SCA Command 1.5.34**; o Home Assistant mostra o estado e permite ajustes
+prioridades, tolerância) é feita no **SCA Command** (1.5.40-beta ou superior para a Tarifa Hora Certa); o Home Assistant mostra o estado e permite ajustes
 simples.
 
 Não há cadastro: a integração pergunta a cada controladora pelo comando 35 e cria as entidades das que respondem com
@@ -580,7 +581,7 @@ inclusive os do SCA Command.
 | Demanda: potência agora | `sensor` | potência medida agora |
 | Demanda projetada | `sensor` | média projetada para o fim da janela; atributos `percent_of_limit`, `window_energy_wh`, `window_elapsed_s`, `window_s` |
 | Limite de demanda agora | `sensor` | limite em vigor; atributos `contract_w`, `time_valid`, `holiday`, `mode` |
-| Posto tarifário | `sensor` | `peak`, `offpeak`, `safe` (relógio inválido) ou `legacy` (tarifa fixa) |
+| Posto tarifário | `sensor` | `peak`, `intermediate` (Tarifa Hora Certa), `offpeak`, `safe` (relógio inválido) ou `legacy` (tarifa fixa) |
 | Cargas cortadas | `sensor` | quantas cargas a controladora desligou; atributos `loads`, `excess_loads`, `fault`, `events` |
 | Demanda: falha de medição | `binary_sensor` | medidor de entrada parado |
 | *carga* potência | `sensor` | potência medida da carga; atributos `output`, `meter_input`, `registered_power_w`, `priority`, `tolerance_pct` |
@@ -601,7 +602,8 @@ inclusive os do SCA Command.
 Cada ação da controladora dispara o evento **`smartcloudage_demand`**, com `device_id`, `controller`, `event`, `out` e
 `load` (nome da carga). Valores de `event`: `shed`, `restore`, `max_off`, `fault_on`, `override`, `start`,
 `start_held`, `over` (saiu por excesso), `over_end` (fim do tempo fora), `fault`, `fault_cleared`, `config`,
-`enabled`, `disabled`.
+`enabled`, `disabled`, `cleared`, `rot_start`, `rot_next`, `rot_skip` (rodízio, firmware 2.0.19a), `block_start` e
+`block_end` (posto totalmente cortado da Tarifa Hora Certa, firmware 2.0.19i).
 
 Exemplo: avisar quando uma carga sair da rede por consumo acima do declarado.
 
@@ -622,6 +624,53 @@ automation:
 Mudar o limite ou a partida escalonada pelo Home Assistant grava a configuração lida da placa com só esse campo
 alterado: tolerância, tempos de excesso e as demais cargas ficam como estavam. Gravar desliga as saídas das cargas, e
 elas voltam pela partida escalonada.
+
+## Fita de LED (brilho PWM)
+
+Disponível a partir da 1.10.0, com firmware **2.0.20** (ou a Alpha 2.0.19j) ou superior. As saídas **PWM1** (GPIO 26) e **PWM2**
+(GPIO 23) controlam o brilho de fitas de LED de 24 V pelos drivers da placa (comando 38).
+
+> [!CAUTION]
+> **NO MÁXIMO 24 V E 500 mA POR SAÍDA PWM.** Cada saída PWM suporta no máximo 500 mA (cerca de 12 W de fita em 24 V),
+> com carga de no máximo 24 V. Acima de 500 mA, ligue a fita pelo **amplificador de PWM da SmartCloudAge**. Ligar
+> diretamente na saída uma fita acima de 500 mA, ou alimentada com mais de 24 V, **poderá danificar o equipamento**.
+
+Não há cadastro. A saída aparece no Home Assistant quando está em **modo Brilho**, o que se escolhe no SCA Command
+(aba **Brilho PWM**) ou pelo comando 38. A integração consulta cada controladora e cria as entidades das saídas em
+modo Brilho. Depois de reiniciar o Home Assistant, elas voltam em cerca de 30 s. O estado é lido a cada 30 s, logo
+depois de cada comando e ao fim de cada transição.
+
+### Entidades
+
+| Entidade | Tipo | O que mostra |
+|---|---|---|
+| Fita LED PWM*n* | `light` | liga, desliga e ajusta o brilho, com `transition` (até 60 s). Atributos `gpio`, `level_pct` (nível escolhido), `now_pct` (nível no pino, muda durante a transição), `duty`, `duty_max`, `frequency_hz`, `curve`, `restore`, `owner`, `conflict`, `ir_frames`, `ir_refused`, `last_error` |
+| PWM*n*: conflito com o IR | `binary_sensor` (problema) | ligado quando a placa informa um conflito entre o infravermelho e o brilho; atributos `conflict`, `gpio`, `ir_frames`, `ir_refused`, `reboot_pending` |
+
+Desligar guarda o último nível, e ligar sem brilho volta a ele. A luz fica **indisponível** enquanto o infravermelho
+ocupa a saída (é preciso reiniciar a placa) ou quando a saída sai do modo Brilho.
+
+### Conflito com o infravermelho
+
+O infravermelho e o brilho usam os mesmos pinos. A PWM2 (GPIO 23) é o emissor padrão do infravermelho, e um quadro
+sem GPIO definido usa essa saída.
+
+| `conflict` | Significado |
+|---|---|
+| `ir_owned` | o infravermelho tomou a saída desde o boot; o modo Brilho vale depois de reiniciar a placa |
+| `ir_frames` | há quadros de IR gravados nesse GPIO, e eles não transmitem enquanto a saída for de brilho |
+| `ir_refused` | um envio de IR para essa saída foi recusado (ex. um split configurado no mesmo GPIO) |
+
+Ar-condicionado ou TV por infravermelho configurados num GPIO em modo Brilho deixam de funcionar: use o outro GPIO
+no emissor, ou libere a saída.
+
+```yaml
+type: tile
+entity: light.controller_01_pwm2_fita_led
+name: Fita LED
+features:
+  - type: light-brightness
+```
 
 ## Exemplo de painel
 

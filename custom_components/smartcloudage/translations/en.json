@@ -506,11 +506,19 @@
     "binary_sensor": {
       "demand_fault": {
         "name": "Demand: meter fault"
+      },
+      "pwm_conflict": {
+        "name": "PWM{channel}: IR conflict"
       }
     },
     "number": {
       "demand_limit_setting": {
         "name": "Demand limit"
+      }
+    },
+    "light": {
+      "pwm_light": {
+        "name": "PWM{channel} LED strip"
       }
     }
   },
