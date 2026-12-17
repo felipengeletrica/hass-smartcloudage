@@ -12,6 +12,7 @@ from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_fire_mqtt_message,
     mock_restore_cache,
+    mock_restore_cache_with_extra_data,
 )
 
 from custom_components.smartcloudage import schedule
@@ -279,8 +280,8 @@ async def test_schedule_that_waited_does_not_hide_a_later_one(hass, mqtt_mock, m
 @pytest.mark.parametrize(("outputs", "origin"), [(0b0001, "schedule"), (0b0000, None)])
 async def test_output_origin_survives_a_restart(hass, mqtt_mock, mock_mqtt_publish, outputs, origin):
     """Only while the output is still as the schedule left it."""
-    mock_restore_cache(hass, [State("switch.bancada_output_1", "on", {
-        "activated_by": "schedule", "schedule": 5, "schedule_name": "Portão", "schedule_time": "07:30:00"})])
+    mock_restore_cache_with_extra_data(hass, [(State("switch.bancada_output_1", "on"), {
+        "state": True, "schedule": {"schedule": 5, "name": "Portão", "schedule_time": "07:30:00"}})])
     await _setup(hass)
     await _receive(hass, spontaneous("KeepAlive", outputs))
     await _receive(hass, spontaneous("KeepAlive", outputs))
@@ -302,6 +303,22 @@ async def test_last_schedule_survives_a_restart(hass, mqtt_mock, mock_mqtt_publi
     sensor = hass.states.get(SENSOR)
     assert sensor.state == when
     assert sensor.attributes["description"] == "IR frame 3 sent by IR schedule 2"
+
+
+@pytest.mark.parametrize("expected_lingering_timers", [True])
+async def test_output_origin_survives_reloads_before_the_controller_speaks(hass, mqtt_mock, mock_mqtt_publish):
+    """Home Assistant reloads the entry again as soon as the demand controller answers."""
+    await _setup(hass)
+    await _receive(hass, spontaneous("KeepAlive", 0b0000))
+    await _receive(hass, spontaneous(TIMER, 0b0101))
+    entry = hass.config_entries.async_entries("smartcloudage")[0]
+    for _ in range(2):
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+    await _receive(hass, spontaneous("KeepAlive", 0b0001))
+    assert _output(hass, 1).attributes["activated_by"] == "schedule"
+    assert _output(hass, 1).attributes["schedule_name"] == "Portão"
+    assert _output(hass, 3).attributes["activated_by"] is None  # switched off meanwhile
 
 
 def test_logbook_entry(hass):

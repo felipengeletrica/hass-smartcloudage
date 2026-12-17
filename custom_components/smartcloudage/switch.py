@@ -4,7 +4,7 @@ from homeassistant.components.switch import SwitchEntity
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.components import mqtt
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 
 from homeassistant.components import persistent_notification
 
@@ -126,6 +126,17 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
 
 
+## @brief Stored data of an output: its state and the schedule that left it so.
+class OutputOrigin(ExtraStoredData):
+    def __init__(self, state, fired):
+        self._state = state
+        self._fired = fired
+
+    def as_dict(self):
+        fired = self._fired and {key: self._fired[key] for key in ("schedule", "name", "schedule_time")}
+        return {"state": self._state, "schedule": fired}
+
+
 ## @brief Represents one physical output of a SmartCloudAge controller.
 class SmartCloudOutputSwitch(SwitchEntity, RestoreEntity):
     ## @brief Initializes an MQTT-backed controller output.
@@ -155,18 +166,23 @@ class SmartCloudOutputSwitch(SwitchEntity, RestoreEntity):
     ## @brief Brings back the schedule that left the output as it is: the controller tells it only once.
     async def async_added_to_hass(self):
         await super().async_added_to_hass()
-        last = await self.async_get_last_state()
-        if last is None or last.attributes.get("activated_by") != schedule.ACTIVATED_BY_SCHEDULE:
+        last = await self.async_get_last_extra_data()
+        stored = last.as_dict() if last is not None else {}
+        restored, state = stored.get("schedule"), stored.get("state")
+        if not isinstance(restored, dict) or not {"schedule", "name", "schedule_time"} <= restored.keys():
             return
-        restored = {
-            "schedule": last.attributes.get("schedule"),
-            "name": last.attributes.get("schedule_name"),
-            "schedule_time": last.attributes.get("schedule_time"),
-        }
         if not self._confirmed:
-            self._restored = (last.state == "on", restored)
-        elif self._schedule is None and self._state == (last.state == "on"):
+            self._restored = (state, restored)
+        elif self._schedule is None and self._state == state:
             self._schedule = restored
+
+    ## @brief Output state and the schedule that left it so, kept across restarts and reloads.
+    #  Until the controller confirms the state, what was stored before is stored again: the entry may
+    #  reload twice in a row (a demand controller that answers rebuilds the entities).
+    @property
+    def extra_restore_state_data(self):
+        state, fired = self._restored or (self._state, self._schedule)
+        return OutputOrigin(state, fired)
 
     @property
     ## @brief Returns the current output state.
