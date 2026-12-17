@@ -10,6 +10,7 @@ from homeassistant.components import persistent_notification
 
 from .air_conditioner import is_ir_response
 from . import demand_protocol as dp
+from . import schedule
 from .demand import DemandEntity
 from .window import is_scenario_response
 
@@ -106,8 +107,12 @@ async def async_setup_entry(hass, entry, async_add_entities):
             if outputs is not None:
                 outputs = int(outputs)
                 _LOGGER.debug("MQTT update topic=%s device=%s Outputs=%s", msg.topic, device_id, outputs)
+                # The message of a schedule already brings the outputs after it fired.
+                fired = schedule.from_message(data)
+                if fired is not None and fired["type"] != schedule.TYPE_OUTPUT:
+                    fired = None
                 for i, ent in enumerate(entities_by_device[device_id]):
-                    ent.update_state_from_controller(bool((outputs >> i) & 1))
+                    ent.update_state_from_controller(bool((outputs >> i) & 1), fired)
         except Exception as e:
             _LOGGER.error(f"Erro processando mensagem MQTT: {e}  Payload: {msg.payload}")
 
@@ -135,6 +140,8 @@ class SmartCloudOutputSwitch(SwitchEntity):
         self._demand = demand
         self._attr_name = name
         self._state = False
+        ## Schedule that left the output as it is, or None (another origin, or not told).
+        self._schedule = None
         self._output_id = output_id
         self._device_id = device_id
         self._alias = alias or device_id
@@ -161,9 +168,14 @@ class SmartCloudOutputSwitch(SwitchEntity):
 
     @property
     def extra_state_attributes(self):
-        if self._demand is None:
-            return None
-        return {"demand_managed": self._demand_managed()}
+        attrs = {"activated_by": schedule.ACTIVATED_BY_SCHEDULE if self._schedule else None}
+        if self._schedule:
+            attrs["schedule"] = self._schedule["schedule"]
+            attrs["schedule_name"] = self._schedule["name"]
+            attrs["schedule_time"] = self._schedule["schedule_time"]
+        if self._demand is not None:
+            attrs["demand_managed"] = self._demand_managed()
+        return attrs
 
     ## @brief Switching on by hand a load the controller shed: it stays on until the window ends.
     #  Above the limit there is a risk of exceeding the contracted demand: leave a notification.
@@ -193,7 +205,13 @@ class SmartCloudOutputSwitch(SwitchEntity):
 
     ## @brief Applies an output state confirmed by the physical controller.
     #  @param state Confirmed output state received through MQTT.
-    def update_state_from_controller(self, state):
+    #  @param fired Output schedule carried by the same message, if any.
+    def update_state_from_controller(self, state, fired=None):
+        if state != self._state:
+            self._schedule = None  # changed since the schedule: another origin
+        # The outputs may have changed again while the message waited for the broker.
+        if fired is not None and self._output_id + 1 in fired["outputs"] and state == (fired["action"] == "on"):
+            self._schedule = fired
         self._state = state
         self.async_write_ha_state()
 

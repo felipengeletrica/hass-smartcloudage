@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 import json
 import logging
 from typing import Any
@@ -10,10 +11,13 @@ from homeassistant.components import mqtt
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.const import EntityCategory, UnitOfEnergy, UnitOfPower, UnitOfTime, UnitOfVolume
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.util import dt as dt_util
 
 from .air_conditioner import is_ir_response
 from . import cbit
 from . import demand_protocol as dp
+from . import schedule
 from .demand import DemandEntity
 from .window import is_scenario_response
 
@@ -90,6 +94,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
     diagnostics_by_device: dict[
         str, tuple[SmartCloudAgeRSSISensor, SmartCloudAgeUptimeSensor, SmartCloudAgeHealthSensor]
     ] = {}
+    schedules_by_device: dict[str, SmartCloudAgeScheduleSensor] = {}
     entities = []
 
     for device in devices:
@@ -103,6 +108,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
         health_entity = SmartCloudAgeHealthSensor(device_id, alias)
         diagnostics_by_device[device_id] = (rssi_entity, uptime_entity, health_entity)
         entities.extend((rssi_entity, uptime_entity, health_entity))
+        schedules_by_device[device_id] = SmartCloudAgeScheduleSensor(device_id, alias)
+        entities.append(schedules_by_device[device_id])
         for meter in device.get("meters", []):
             channel = int(meter["channel"])
             entity = SmartCloudAgePulseSensor(device_id, alias, meter)
@@ -147,6 +154,15 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 return
 
             update_firmware(device_id, data)
+            fired = schedule.from_message(data)
+            if fired is not None:
+                schedule_entity = schedules_by_device[device_id]
+                schedule_entity.update_schedule(fired)
+                hass.bus.async_fire(
+                    schedule.EVENT_SCHEDULE,
+                    {"device_id": device_id, "controller": schedule_entity.alias, **fired},
+                )
+
             rssi_entity, uptime_entity, health_entity = diagnostics_by_device[device_id]
             rssi = _first_numeric(data, ("Wifi_db", "wifi_db", "RSSI", "rssi"))
             if rssi is not None:
@@ -470,6 +486,58 @@ class SmartCloudAgePulseSensor(SensorEntity):
         )
         self.async_write_ha_state()
 
+
+
+## @brief Last schedule that fired on the controller, for outputs or infrared.
+class SmartCloudAgeScheduleSensor(SmartCloudAgeDiagnosticSensor, RestoreEntity):
+    """When the last schedule fired (state) and what it did (attributes)."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_icon = "mdi:calendar-clock"
+
+    ## Attributes kept across restarts of Home Assistant.
+    _FIELDS = ("type", "schedule", "name", "action", "outputs", "frame", "schedule_time", "ok")
+
+    def __init__(self, device_id: str, alias: str) -> None:
+        ## @brief Initializes the sensor (unknown until a schedule fires).
+        #  @param device_id Unique controller identifier.
+        #  @param alias Human-readable controller name.
+        super().__init__(device_id, alias)
+        self._attr_name = f"{alias} Último agendamento"
+        self._attr_unique_id = f"smartcloudage_{device_id}_last_schedule"
+        self._fired: dict[str, Any] = {}
+
+    @property
+    def alias(self) -> str:
+        """Controller name, for events."""
+        return self._alias
+
+    @property
+    def extra_state_attributes(self):
+        """What the schedule did; a description ready for cards and notifications."""
+        if not self._fired:
+            return None
+        attrs = {key: self._fired[key] for key in self._FIELDS if key in self._fired}
+        attrs["description"] = schedule.describe(self._fired, self.hass.config.language if self.hass else None)
+        return attrs
+
+    async def async_added_to_hass(self) -> None:
+        """Restore the last schedule: the controller only tells it once."""
+        await super().async_added_to_hass()
+        last = await self.async_get_last_state()
+        when: datetime | None = dt_util.parse_datetime(last.state) if last is not None else None
+        if when is None or self._fired or "type" not in last.attributes:
+            return
+        self._attr_native_value = when
+        self._fired = {key: last.attributes[key] for key in self._FIELDS if key in last.attributes}
+
+    ## @brief Applies a schedule that fired.
+    #  @param fired Output of schedule.from_message().
+    def update_schedule(self, fired: dict[str, Any]) -> None:
+        """Show the schedule; a message that waited for the broker keeps its real time."""
+        self._attr_native_value = dt_util.utcnow() - timedelta(milliseconds=fired["age_ms"])
+        self._fired = fired
+        self.async_write_ha_state()
 
 
 # ---------------------------------------------------------------------------------------------- demand controller

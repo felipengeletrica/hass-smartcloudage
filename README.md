@@ -25,6 +25,7 @@ A integração cria entidades para as saídas da controladora, medidores acumula
 - Conversão do contador bruto por fator e offset.
 - Sensores de diagnóstico de RSSI e uptime por controladora.
 - Sensor **Saúde** por controladora (CBIT, autoavaliação contínua da placa, firmware 2.0.18b+): `ok`, `warning` ou `failure`, com as falhas por nome.
+- Origem por agendamento: sensor **Último agendamento**, evento, registro no histórico e atributo em cada saída, para os agendamentos de saída (firmware 2.0.21c+) e de infravermelho (2.0.19e+).
 - Alarmes de sinal Wi-Fi ruim ou crítico nos logs.
 - Registro da recuperação do sinal sem repetição excessiva.
 - Detecção de possível reinicialização pela queda do uptime.
@@ -319,6 +320,52 @@ Onde:
 - `id` identifica a saída, começando em 1;
 - `value: 1` liga a saída;
 - `value: 0` desliga a saída.
+
+## Agendamentos da controladora
+
+Os agendamentos são criados no SCA Command (telas **Agendamentos** e **Agendamentos IR**, manual SCA-MAN-2026-0928) e rodam na própria placa, mesmo sem internet. A integração mostra quando um deles dispara.
+
+| Agendamento | Firmware mínimo | O que a placa informa |
+|---|---|---|
+| Saídas | 2.0.21c | número, nome, ação, saídas e há quanto tempo disparou |
+| Infravermelho | 2.0.19e | número, quadro IR e se o quadro foi aceito para envio |
+
+Com firmware anterior, a saída muda de estado normalmente, mas sem a origem.
+
+**Sensor Último agendamento** (um por controladora): o estado é a data e a hora do último disparo. Atributos:
+- `type`: `output` ou `infrared`;
+- `schedule`: número do agendamento, o mesmo do SCA Command;
+- `schedule_time`: hora na placa;
+- `description`: frase pronta, como "Saída 3 ligada pelo agendamento 5 (Portão)";
+- nas saídas: `name`, `action` (`on` ou `off`) e `outputs`;
+- no infravermelho: `frame` e `ok`. O `ok` indica que a placa aceitou o envio, não que o aparelho recebeu.
+
+**Atributos de cada saída:** `activated_by` fica em `schedule` quando o último acionamento veio de um agendamento, junto com `schedule`, `schedule_name` e `schedule_time`. Volta a vazio quando a saída muda por outro meio. Vazio significa "outra origem ou não informada".
+
+**Histórico (Atividade):** cada disparo vira um registro com a mesma frase da `description`.
+
+**Evento `smartcloudage_schedule`:** traz `device_id`, `controller` e os mesmos campos do sensor. Exemplo:
+
+```yaml
+automation:
+  - alias: Aviso de agendamento IR que não saiu
+    triggers:
+      - trigger: event
+        event_type: smartcloudage_schedule
+        event_data:
+          type: infrared
+          ok: false
+    actions:
+      - action: notify.notify
+        data:
+          message: >
+            {{ trigger.event.data.controller }}: o agendamento IR
+            {{ trigger.event.data.schedule }} não foi enviado.
+```
+
+Limites:
+- Sem conexão com o broker, os disparos das saídas (até 25) ficam guardados e chegam depois, com a hora certa. Os de infravermelho nesse período não são informados.
+- O termostato **não acompanha** os agendamentos IR: o evento traz só o número do quadro, não o estado do ar-condicionado.
 
 ## Ar-condicionado por infravermelho
 
@@ -756,7 +803,8 @@ Os testes cobrem:
 - detecção de reinicialização por uptime;
 - codificadores de ar-condicionado, comparados com a saída do SCA Command (`tests/fixtures/hvac_golden.tsv`);
 - termostato, confirmação do comando 32 e cadastro de ar-condicionado;
-- controladora de demanda: decodificação do comando 35 e do `DEMAND_STATUS`, estados das cargas (inclusive `excess`), entidades e gravação do limite.
+- controladora de demanda: decodificação do comando 35 e do `DEMAND_STATUS`, estados das cargas (inclusive `excess`), entidades e gravação do limite;
+- agendamentos de saída e de infravermelho: decodificação, sensor, evento, histórico e origem das saídas.
 
 Para regenerar a referência, rode no repositório do SCA Command `tools/ir-verify/gen_vectors.py` e o programa `tools/ir-verify/runner` (.NET 8) e junte cada vetor à linha correspondente da saída, separados por tabulação.
 
@@ -820,7 +868,9 @@ hass-smartcloudage/
 │   ├── config_flow.py
 │   ├── hvac/              # codificadores IR de ar-condicionado
 │   ├── manifest.json
+│   ├── logbook.py         # agendamentos no histórico
 │   ├── remote.py          # controle remoto da TV (beta)
+│   ├── schedule.py        # agendamentos que dispararam na placa
 │   ├── sensor.py
 │   ├── switch.py
 │   ├── tv_codes.py        # códigos e quadros IR das TVs (beta)
