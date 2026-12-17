@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta
 import json
 import logging
@@ -10,6 +11,7 @@ from typing import Any
 from homeassistant.components import mqtt
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.const import EntityCategory, UnitOfEnergy, UnitOfPower, UnitOfTime, UnitOfVolume
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.util import dt as dt_util
@@ -47,6 +49,9 @@ def decode_pulse_count(lsb: Any, msb: Any) -> int:
     """Combine the 32-bit halves of a firmware pulse counter."""
     return ((int(msb) & 0xFFFFFFFF) << 32) | (int(lsb) & 0xFFFFFFFF)
 
+
+## Wait for the name of the IR frame of a schedule; without it, the number is shown.
+IR_NAME_TIMEOUT_S = 3
 
 RSSI_WARNING_DBM = -75
 RSSI_CRITICAL_DBM = -85
@@ -94,7 +99,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
     diagnostics_by_device: dict[
         str, tuple[SmartCloudAgeRSSISensor, SmartCloudAgeUptimeSensor, SmartCloudAgeHealthSensor]
     ] = {}
-    schedules_by_device: dict[str, SmartCloudAgeScheduleSensor] = {}
+    schedules_by_device: dict[str, tuple[SmartCloudAgeScheduleSensor, SmartCloudAgeIrScheduleSensor]] = {}
+    ir_names: dict[str, IrFrameNames] = {}
     entities = []
 
     for device in devices:
@@ -108,8 +114,11 @@ async def async_setup_entry(hass, entry, async_add_entities):
         health_entity = SmartCloudAgeHealthSensor(device_id, alias)
         diagnostics_by_device[device_id] = (rssi_entity, uptime_entity, health_entity)
         entities.extend((rssi_entity, uptime_entity, health_entity))
-        schedules_by_device[device_id] = SmartCloudAgeScheduleSensor(device_id, alias)
-        entities.append(schedules_by_device[device_id])
+        schedules_by_device[device_id] = (
+            SmartCloudAgeScheduleSensor(device_id, alias), SmartCloudAgeIrScheduleSensor(device_id, alias)
+        )
+        entities.extend(schedules_by_device[device_id])
+        ir_names[device_id] = IrFrameNames(hass, device_id, device.get("signature"))
         for meter in device.get("meters", []):
             channel = int(meter["channel"])
             entity = SmartCloudAgePulseSensor(device_id, alias, meter)
@@ -120,6 +129,23 @@ async def async_setup_entry(hass, entry, async_add_entities):
     entities.extend(build_demand_sensors(demand.values()))
 
     async_add_entities(entities)
+
+    ## @brief Shows a schedule that fired and tells the automations and the logbook.
+    def tell_schedule(device_id: str, fired: dict[str, Any]) -> None:
+        last, last_ir = schedules_by_device[device_id]
+        last.update_schedule(fired)
+        if fired["type"] == schedule.TYPE_IR:
+            last_ir.update_schedule(fired)
+        hass.bus.async_fire(
+            schedule.EVENT_SCHEDULE, {"device_id": device_id, "controller": last.alias, **fired}
+        )
+
+    ## @brief Tells an IR schedule once the name of its frame is known (or did not come).
+    async def tell_infrared(device_id: str, fired: dict[str, Any]) -> None:
+        received = hass.loop.time()
+        name = await ir_names[device_id].async_get(fired["frame"])
+        waited_ms = round((hass.loop.time() - received) * 1000)
+        tell_schedule(device_id, {**fired, "name": name, "age_ms": fired["age_ms"] + waited_ms})
 
     firmware_seen: dict[str, str] = {}
 
@@ -156,12 +182,13 @@ async def async_setup_entry(hass, entry, async_add_entities):
             update_firmware(device_id, data)
             fired = schedule.from_message(data)
             if fired is not None:
-                schedule_entity = schedules_by_device[device_id]
-                schedule_entity.update_schedule(fired)
-                hass.bus.async_fire(
-                    schedule.EVENT_SCHEDULE,
-                    {"device_id": device_id, "controller": schedule_entity.alias, **fired},
-                )
+                if fired["type"] == schedule.TYPE_IR:
+                    entry.async_create_background_task(
+                        hass, tell_infrared(device_id, fired), "smartcloudage ir schedule"
+                    )
+                else:
+                    tell_schedule(device_id, fired)
+            ir_names[device_id].learn(schedule.frame_answer(data))
 
             rssi_entity, uptime_entity, health_entity = diagnostics_by_device[device_id]
             rssi = _first_numeric(data, ("Wifi_db", "wifi_db", "RSSI", "rssi"))
@@ -492,6 +519,9 @@ class SmartCloudAgePulseSensor(SensorEntity):
 class SmartCloudAgeScheduleSensor(SmartCloudAgeDiagnosticSensor, RestoreEntity):
     """When the last schedule fired (state) and what it did (attributes)."""
 
+    _LABEL = "Último agendamento"
+    _KEY = "last_schedule"
+
     _attr_device_class = SensorDeviceClass.TIMESTAMP
     _attr_icon = "mdi:calendar-clock"
 
@@ -503,8 +533,8 @@ class SmartCloudAgeScheduleSensor(SmartCloudAgeDiagnosticSensor, RestoreEntity):
         #  @param device_id Unique controller identifier.
         #  @param alias Human-readable controller name.
         super().__init__(device_id, alias)
-        self._attr_name = f"{alias} Último agendamento"
-        self._attr_unique_id = f"smartcloudage_{device_id}_last_schedule"
+        self._attr_name = f"{alias} {self._LABEL}"
+        self._attr_unique_id = f"smartcloudage_{device_id}_{self._KEY}"
         self._fired: dict[str, Any] = {}
 
     @property
@@ -535,9 +565,67 @@ class SmartCloudAgeScheduleSensor(SmartCloudAgeDiagnosticSensor, RestoreEntity):
     #  @param fired Output of schedule.from_message().
     def update_schedule(self, fired: dict[str, Any]) -> None:
         """Show the schedule; a message that waited for the broker keeps its real time."""
-        self._attr_native_value = dt_util.utcnow() - timedelta(milliseconds=fired["age_ms"])
+        when = dt_util.utcnow() - timedelta(milliseconds=fired["age_ms"])
+        # One that waited (for the broker or for the frame name) does not hide a later one.
+        if self._fired and self._attr_native_value is not None and when < self._attr_native_value <= dt_util.utcnow():
+            return
+        self._attr_native_value = when
         self._fired = fired
         self.async_write_ha_state()
+
+
+## @brief Last infrared schedule of a controller, not replaced by the output schedules.
+class SmartCloudAgeIrScheduleSensor(SmartCloudAgeScheduleSensor):
+    """When the last IR schedule fired and which command it sent."""
+
+    _attr_icon = "mdi:remote"
+    _LABEL = "Último agendamento IR"
+    _KEY = "last_ir_schedule"
+
+
+## @brief Names of the IR frames stored on a controller.
+class IrFrameNames:
+    """Asks the controller for the name of a frame; remembers it for when it does not answer."""
+
+    def __init__(self, hass, device_id: str, signature: str | None = None) -> None:
+        self.hass = hass
+        self._device_id = device_id
+        self._signature = signature or device_id
+        self._names: dict[int, str | None] = {}
+        self._lock = asyncio.Lock()  # one question at a time: "not found" does not say which frame
+        self._waiting: tuple[int, asyncio.Future] | None = None
+
+    ## @brief Takes the answer of the controller, asked here or by the SCA Command.
+    #  @param answer Output of schedule.frame_answer().
+    def learn(self, answer: tuple[int | None, str | None] | None) -> None:
+        if answer is None:
+            return
+        frame, name = answer
+        if frame is not None:
+            self._names[frame] = name
+        if self._waiting is not None and frame in (None, self._waiting[0]) and not self._waiting[1].done():
+            self._waiting[1].set_result(None)
+
+    ## @brief Name of a frame, asked again every time: it may have been changed in the SCA Command.
+    #  @return The name, the last known one when the controller does not answer, or None.
+    async def async_get(self, frame: int) -> str | None:
+        async with self._lock:
+            waiting = self.hass.loop.create_future()
+            self._waiting = (frame, waiting)
+            try:
+                await mqtt.async_publish(
+                    self.hass,
+                    f"CloudAge/{self._device_id}",
+                    json.dumps(schedule.frame_request(self._signature, frame)),
+                    0,
+                    False,
+                )
+                await asyncio.wait_for(waiting, IR_NAME_TIMEOUT_S)
+            except (HomeAssistantError, TimeoutError) as err:
+                _LOGGER.debug("SmartCloudAge %s: no name for IR frame %s (%s)", self._device_id, frame, err)
+            finally:
+                self._waiting = None
+            return self._names.get(frame)
 
 
 # ---------------------------------------------------------------------------------------------- demand controller

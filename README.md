@@ -338,9 +338,11 @@ Com firmware anterior, a saída muda de estado normalmente, mas sem a origem.
 - `schedule_time`: hora na placa;
 - `description`: frase pronta, como "Saída 3 ligada pelo agendamento 5 (Portão)";
 - nas saídas: `name`, `action` (`on` ou `off`) e `outputs`;
-- no infravermelho: `frame` e `ok`. O `ok` indica que a placa aceitou o envio, não que o aparelho recebeu.
+- no infravermelho: `frame`, `name` (nome do comando gravado na placa, como "Split · LG - Ligar") e `ok`. O `ok` indica que a placa aceitou o envio, não que o aparelho recebeu.
 
-**Atributos de cada saída:** `activated_by` fica em `schedule` quando o último acionamento veio de um agendamento, junto com `schedule`, `schedule_name` e `schedule_time`. Volta a vazio quando a saída muda por outro meio. Vazio significa "outra origem ou não informada".
+**Sensor Último agendamento IR** (um por controladora): os mesmos atributos, só dos agendamentos de infravermelho. Um agendamento de saída não o substitui.
+
+**Atributos de cada saída:** `activated_by` fica em `schedule` quando o último acionamento veio de um agendamento, junto com `schedule`, `schedule_name` e `schedule_time`. Volta a vazio quando a saída muda por outro meio. Depois de reiniciar o Home Assistant, a origem é mantida se a saída continuar no mesmo estado. Vazio significa "outra origem ou não informada".
 
 **Histórico (Atividade):** cada disparo vira um registro com a mesma frase da `description`.
 
@@ -365,7 +367,8 @@ automation:
 
 Limites:
 - Sem conexão com o broker, os disparos das saídas (até 25) ficam guardados e chegam depois, com a hora certa. Os de infravermelho nesse período não são informados.
-- O termostato **não acompanha** os agendamentos IR: o evento traz só o número do quadro, não o estado do ar-condicionado.
+- O nome do comando IR é perguntado à placa a cada disparo (até 3 s). Sem resposta, vale o último nome conhecido ou só o número do quadro.
+- O termostato **não acompanha** os agendamentos IR: a placa informa o comando enviado, não o estado do ar-condicionado.
 
 ## Ar-condicionado por infravermelho
 
