@@ -15,11 +15,13 @@ from pytest_homeassistant_custom_component.common import (
 )
 
 from custom_components.smartcloudage import schedule
+from custom_components.smartcloudage import sensor as sensor_platform
 from custom_components.smartcloudage.logbook import async_describe_events
 
 DEVICE = "controller-01"
 TOPIC = f"CloudAge/{DEVICE}/OutTopic/"
 SENSOR = "sensor.bancada_ultimo_agendamento"
+SENSOR_IR = "sensor.bancada_ultimo_agendamento_ir"
 TIMER = {"message": "TIMER_EXECUTE", "index": 4, "name": "Portão", "action": "on", "outputs": 0b0101,
          "hour": 7, "minute": 30, "second": 0, "age_ms": 120}
 
@@ -38,6 +40,19 @@ def infrared(**extra) -> str:
                        "response": {"type": 3, "command": 37, "status": status}, "signature": DEVICE})
 
 
+def frame(index, name="") -> str:
+    """Answer to the command 36 "get" (infrared_schedule.cpp); index None = no such frame."""
+    status = {"ok": False, "error": "not_found"} if index is None else {
+        "index": index, "name": name, "brand": "", "button": "", "payload": {"mode": "raw"}}
+    return json.dumps({"product": 1, "device": DEVICE, "response": {"type": 3, "command": 36, "status": status},
+                       "signature": DEVICE, "req": DEVICE})
+
+
+@pytest.fixture(autouse=True)
+def short_wait(monkeypatch):
+    monkeypatch.setattr(sensor_platform, "IR_NAME_TIMEOUT_S", 0.05)
+
+
 # ------------------------------------------------------------------------------------------------ decoding
 
 def test_output_schedule_is_numbered_as_in_the_sca_command():
@@ -48,7 +63,8 @@ def test_output_schedule_is_numbered_as_in_the_sca_command():
 
 def test_infrared_schedule_number_is_already_one_based():
     assert schedule.from_message(json.loads(infrared(ok=False))) == {
-        "type": "infrared", "schedule": 2, "frame": 3, "schedule_time": "18:05:09", "ok": False, "age_ms": 0}
+        "type": "infrared", "schedule": 2, "frame": 3, "name": None, "schedule_time": "18:05:09", "ok": False,
+        "age_ms": 0}
 
 
 @pytest.mark.parametrize("data", [
@@ -74,6 +90,24 @@ def test_descriptions():
     assert schedule.describe(timer, "en") == "Outputs 1, 3 turned on by schedule 5 (Portão)"
     assert schedule.describe(single) == "Output 3 turned off by schedule 5"
     assert schedule.describe(sent, "en") == "IR frame 3 sent by IR schedule 2"
+    named = {**sent, "name": "Split · LG - Ligar"}
+    assert schedule.describe(named, "pt-BR") == "Comando IR Split · LG - Ligar enviado pelo agendamento IR 2"
+    assert schedule.describe(named, "en") == "IR command Split · LG - Ligar sent by IR schedule 2"
+
+
+def test_frame_answers():
+    assert schedule.frame_answer(json.loads(frame(3, "Ligar"))) == (3, "Ligar")
+    assert schedule.frame_answer(json.loads(frame(3, " "))) == (3, None)
+    assert schedule.frame_answer(json.loads(frame(None))) == (None, None)
+
+
+@pytest.mark.parametrize("response", [
+    None, 1, {"command": 36, "status": 1}, {"command": 36, "status": {"ok": True}}, {"command": 36, "status": []},
+    {"command": 36, "status": {"index": "3", "name": "x"}}, {"command": 37, "status": {"index": 3, "name": "x"}},
+])
+def test_other_answers_are_not_frames(response):
+    assert schedule.frame_answer({"response": response}) is None
+    assert schedule.frame_answer(None) is None
 
 
 # ------------------------------------------------------------------------------------------------ entities
@@ -155,21 +189,107 @@ async def test_delayed_schedule_keeps_its_time_and_does_not_claim_later_changes(
     assert _output(hass, 3).attributes["activated_by"] == "schedule"
 
 
+def _answer_frames(hass, mock_mqtt_publish, *answers):
+    """The controller answers the questions about IR frames; returns the questions."""
+    asked, left = [], list(answers)
+
+    async def publish(_hass, topic, payload, *_args, **_kwargs):
+        command = json.loads(payload)
+        if command["command"] == 36:
+            asked.append((topic, command))
+            if left:
+                async_fire_mqtt_message(hass, TOPIC, left.pop(0))
+
+    mock_mqtt_publish.side_effect = publish
+    return asked
+
+
+async def _fire_infrared(hass, *payloads):
+    for payload in payloads:
+        async_fire_mqtt_message(hass, TOPIC, payload)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
 @pytest.mark.parametrize("expected_lingering_timers", [True])
 async def test_infrared_schedule(hass, mqtt_mock, mock_mqtt_publish):
+    hass.config.language = "pt-BR"
     await _setup(hass)
+    asked = _answer_frames(hass, mock_mqtt_publish, frame(3, "Split · LG - Ligar"))
     events = []
     hass.bus.async_listen(schedule.EVENT_SCHEDULE, lambda event: events.append(event.data))
     await _receive(hass, spontaneous("KeepAlive", 0b0001))
-    await _receive(hass, infrared(ok=False))
-    sensor = hass.states.get(SENSOR)
-    assert sensor.attributes["type"] == "infrared"
-    assert sensor.attributes["frame"] == 3
-    assert sensor.attributes["ok"] is False
-    assert "outputs" not in sensor.attributes
-    assert len(events) == 1 and events[0]["type"] == "infrared"
+    await _fire_infrared(hass, infrared())
+    assert asked == [(f"CloudAge/{DEVICE}", {"command": 36, "type": 2, "signature": DEVICE,
+                                             "payload": {"action": "get", "index": 3}})]
+    for entity_id in (SENSOR, SENSOR_IR):
+        attributes = hass.states.get(entity_id).attributes
+        assert attributes["type"] == "infrared"
+        assert attributes["frame"] == 3
+        assert attributes["name"] == "Split · LG - Ligar"
+        assert attributes["ok"] is True
+        assert "outputs" not in attributes
+        assert attributes["description"] == "Comando IR Split · LG - Ligar enviado pelo agendamento IR 2"
+    assert len(events) == 1 and events[0]["type"] == "infrared" and events[0]["name"] == "Split · LG - Ligar"
     # An IR schedule says nothing about the outputs.
     assert _output(hass, 1).state == "on"
+    assert _output(hass, 1).attributes["activated_by"] is None
+
+    # An output schedule does not replace the last IR one.
+    await _receive(hass, spontaneous(TIMER, 0b0101))
+    assert hass.states.get(SENSOR).attributes["type"] == "output"
+    assert hass.states.get(SENSOR_IR).attributes["name"] == "Split · LG - Ligar"
+
+
+@pytest.mark.parametrize("expected_lingering_timers", [True])
+async def test_infrared_schedule_without_the_frame_name(hass, mqtt_mock, mock_mqtt_publish):
+    """No answer, frame deleted: the schedule is still told, with the last known name if there is one."""
+    await _setup(hass)
+    events = []
+    hass.bus.async_listen(schedule.EVENT_SCHEDULE, lambda event: events.append(event.data))
+    _answer_frames(hass, mock_mqtt_publish)
+    await _fire_infrared(hass, infrared())
+    assert hass.states.get(SENSOR_IR).attributes["description"] == "IR frame 3 sent by IR schedule 2"
+    await _receive(hass, frame(3, "Ligar"))  # asked by the SCA Command
+    await _fire_infrared(hass, infrared())
+    _answer_frames(hass, mock_mqtt_publish, frame(None))
+    await _fire_infrared(hass, infrared(ok=False))
+    assert [(event["name"], event["ok"]) for event in events] == [(None, True), ("Ligar", True), ("Ligar", False)]
+
+
+@pytest.mark.parametrize("expected_lingering_timers", [True])
+async def test_two_infrared_schedules_at_the_same_second(hass, mqtt_mock, mock_mqtt_publish):
+    await _setup(hass)
+    events = []
+    hass.bus.async_listen(schedule.EVENT_SCHEDULE, lambda event: events.append(event.data))
+    asked = _answer_frames(hass, mock_mqtt_publish, frame(3, "Ligar"), frame(4, "Desligar"))
+    await _fire_infrared(hass, infrared(), infrared(index=5, frame=4))
+    assert [(event["schedule"], event["name"]) for event in events] == [(2, "Ligar"), (5, "Desligar")]
+    assert [command["payload"]["index"] for _, command in asked] == [3, 4]
+
+
+@pytest.mark.parametrize("expected_lingering_timers", [True])
+async def test_schedule_that_waited_does_not_hide_a_later_one(hass, mqtt_mock, mock_mqtt_publish):
+    await _setup(hass)
+    await _receive(hass, spontaneous(TIMER, 0b0101))
+    await _receive(hass, spontaneous({**TIMER, "index": 9, "age_ms": 600_000}, 0b0101))
+    assert hass.states.get(SENSOR).attributes["schedule"] == 5
+
+
+@pytest.mark.parametrize("expected_lingering_timers", [True])
+@pytest.mark.parametrize(("outputs", "origin"), [(0b0001, "schedule"), (0b0000, None)])
+async def test_output_origin_survives_a_restart(hass, mqtt_mock, mock_mqtt_publish, outputs, origin):
+    """Only while the output is still as the schedule left it."""
+    mock_restore_cache(hass, [State("switch.bancada_output_1", "on", {
+        "activated_by": "schedule", "schedule": 5, "schedule_name": "Portão", "schedule_time": "07:30:00"})])
+    await _setup(hass)
+    await _receive(hass, spontaneous("KeepAlive", outputs))
+    await _receive(hass, spontaneous("KeepAlive", outputs))
+    attributes = _output(hass, 1).attributes
+    assert attributes["activated_by"] == origin
+    assert attributes.get("schedule_name") == ("Portão" if origin else None)
+    assert _output(hass, 2).attributes["activated_by"] is None
+    # Changed later by other means.
+    await _receive(hass, spontaneous("KeepAlive", outputs ^ 1))
     assert _output(hass, 1).attributes["activated_by"] is None
 
 

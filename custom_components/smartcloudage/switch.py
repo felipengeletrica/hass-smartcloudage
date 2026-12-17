@@ -127,7 +127,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
 
 ## @brief Represents one physical output of a SmartCloudAge controller.
-class SmartCloudOutputSwitch(SwitchEntity):
+class SmartCloudOutputSwitch(SwitchEntity, RestoreEntity):
     ## @brief Initializes an MQTT-backed controller output.
     #  @param hass Active Home Assistant instance.
     #  @param name Human-readable entity name.
@@ -142,11 +142,31 @@ class SmartCloudOutputSwitch(SwitchEntity):
         self._state = False
         ## Schedule that left the output as it is, or None (another origin, or not told).
         self._schedule = None
+        ## (state, schedule) before Home Assistant restarted, until the controller confirms the state.
+        self._restored = None
+        ## Whether the controller already told the state of this output.
+        self._confirmed = False
         self._output_id = output_id
         self._device_id = device_id
         self._alias = alias or device_id
         self._base_topic = base_topic
         self._attr_entity_category = EntityCategory.CONFIG
+
+    ## @brief Brings back the schedule that left the output as it is: the controller tells it only once.
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        last = await self.async_get_last_state()
+        if last is None or last.attributes.get("activated_by") != schedule.ACTIVATED_BY_SCHEDULE:
+            return
+        restored = {
+            "schedule": last.attributes.get("schedule"),
+            "name": last.attributes.get("schedule_name"),
+            "schedule_time": last.attributes.get("schedule_time"),
+        }
+        if not self._confirmed:
+            self._restored = (last.state == "on", restored)
+        elif self._schedule is None and self._state == (last.state == "on"):
+            self._schedule = restored
 
     @property
     ## @brief Returns the current output state.
@@ -207,8 +227,14 @@ class SmartCloudOutputSwitch(SwitchEntity):
     #  @param state Confirmed output state received through MQTT.
     #  @param fired Output schedule carried by the same message, if any.
     def update_state_from_controller(self, state, fired=None):
-        if state != self._state:
+        if self._restored is not None:
+            # First state after a restart: the origin only holds if the output did not change meanwhile.
+            before, restored = self._restored
+            self._restored = None
+            self._schedule = restored if state == before else None
+        elif state != self._state:
             self._schedule = None  # changed since the schedule: another origin
+        self._confirmed = True
         # The outputs may have changed again while the message waited for the broker.
         if fired is not None and self._output_id + 1 in fired["outputs"] and state == (fired["action"] == "on"):
             self._schedule = fired
