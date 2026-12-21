@@ -19,7 +19,7 @@ from homeassistant.util import dt as dt_util
 from .air_conditioner import is_ir_response
 from . import cbit
 from . import demand_protocol as dp
-from . import schedule
+from . import input_event, schedule
 from .demand import DemandEntity
 from .window import is_scenario_response
 
@@ -189,6 +189,13 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 else:
                     tell_schedule(device_id, fired)
             ir_names[device_id].learn(schedule.frame_answer(data))
+            # Dimmer and scene inputs (2.0.22a+): every gesture, for automations.
+            gesture = input_event.from_message(data)
+            if gesture is not None:
+                hass.bus.async_fire(
+                    input_event.EVENT_INPUT,
+                    {"device_id": device_id, "controller": schedules_by_device[device_id][0].alias, **gesture},
+                )
 
             rssi_entity, uptime_entity, health_entity = diagnostics_by_device[device_id]
             rssi = _first_numeric(data, ("Wifi_db", "wifi_db", "RSSI", "rssi"))

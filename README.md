@@ -370,6 +370,34 @@ Limites:
 - O nome do comando IR é perguntado à placa a cada disparo (até 3 s). Sem resposta, vale o último nome conhecido ou só o número do quadro.
 - O termostato **não acompanha** os agendamentos IR: a placa informa o comando enviado, não o estado do ar-condicionado.
 
+## Botões e interruptores no dimmer (entradas)
+
+Com firmware **2.0.22a** ou superior, uma entrada da controladora pode comandar o dimmer PWM1/PWM2 (configurado na página Cenários do SCA Command):
+
+- **Dimmer pulsador:** toque curto liga e desliga, segurar ajusta o brilho (o sentido inverte a cada vez), toque duplo vai ao nível escolhido.
+- **Dimmer 2 botões:** par de entradas, a ímpar liga e clareia, a par desliga e escurece.
+- **Dimmer por interruptor:** interruptor comum; desligar e religar rápido troca o nível (100, 50, 25 %).
+- **Botão de cenas:** não aciona nada, só envia os gestos para automações.
+
+A luz do Home Assistant acompanha na hora: depois de cada mudança a placa publica o estado do dimmer (comando 38).
+
+**Evento `smartcloudage_input`:** cada gesto traz `device_id`, `controller`, `input` (1–16), `gesture` (`single`, `double`, `long_start`, `long_end` ou `toggle`), `mode` (`dimmer`, `dimmer_pair`, `dimmer_step` ou `button_events`), `pwm` (lista de canais), `on`, `level` (%) e `age_ms`. Também aparece no histórico (Atividade). Exemplo:
+
+```yaml
+automation:
+  - alias: Cena cinema no toque duplo da entrada 5
+    triggers:
+      - trigger: event
+        event_type: smartcloudage_input
+        event_data:
+          input: 5
+          gesture: double
+    actions:
+      - action: scene.turn_on
+        target:
+          entity_id: scene.cinema
+```
+
 ## Ar-condicionado por infravermelho
 
 A controladora com emissor infravermelho comanda aparelhos de ar-condicionado como o controle remoto original. Cada aparelho vira um dispositivo próprio no Home Assistant, ligado à controladora, com uma entidade `climate` (termostato) e, quando a marca permite, os interruptores **Display** e **Limpeza**.
