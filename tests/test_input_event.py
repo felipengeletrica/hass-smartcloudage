@@ -58,6 +58,7 @@ def test_describe():
 
 # ------------------------------------------------------------------------------------------------ event
 
+@pytest.mark.parametrize("expected_lingering_timers", [True])
 async def test_gesture_reaches_the_bus(hass, mqtt_mock, mock_mqtt_publish):
     entry = MockConfigEntry(
         domain="smartcloudage",
