@@ -52,6 +52,7 @@
           "edit_sensor": "Editar sensor",
           "delete_sensor": "Excluir sensor",
           "led_strip": "LED strip (PWM brightness)",
+          "mqtt_key": "Criptografia MQTT (chave)",
           "finish": "Salvar e concluir"
         },
         "description": "Medidores de pulsos, aparelhos de ar-condicionado, TVs e janelas desta controladora."
@@ -260,6 +261,14 @@
       "led_strip": {
         "title": "LED strip (PWM brightness)",
         "description": "State of the PWM1 and PWM2 outputs of this controller. A light appears for each output in brightness mode.\n\n{status}"
+      },
+      "mqtt_key": {
+        "title": "Criptografia das mensagens MQTT",
+        "description": "Use a mesma chave gravada na controladora {controller}: a que foi gerada no SCA ou na página de configuração da placa (firmware 2.0.26a ou superior).\n\nGrave a chave primeiro na placa e depois aqui. Com uma chave salva, a integração ignora mensagens sem criptografia desta controladora.\n\nSituação: {status}.",
+        "data": {
+          "mqtt_key": "Chave",
+          "remove_key": "Remover a chave (mensagens sem criptografia)"
+        }
       }
     },
     "error": {
@@ -277,7 +286,8 @@
       "sensor_input_window": "Esta entrada pertence a uma janela motorizada.",
       "sensor_input_in_use": "Já existe um sensor nesta entrada.",
       "sensor_output_required": "Escolha a saída que o cenário vai acionar.",
-      "sensor_write_failed": "A controladora não gravou o cenário da entrada. Confira o firmware (2.0.4b ou superior para Inverter) e tente de novo."
+      "sensor_write_failed": "A controladora não gravou o cenário da entrada. Confira o firmware (2.0.4b ou superior para Inverter) e tente de novo.",
+      "mqtt_key_invalid": "A chave tem de 16 a 64 caracteres, sem espaços nem acentos."
     },
     "abort": {
       "no_meters_configured": "Não existem medidores cadastrados.",
@@ -547,6 +557,20 @@
         "monitor": "Só monitorar (Não usada)",
         "presence": "Acionar uma saída (Sensor de presença)"
       }
+    }
+  },
+  "issues": {
+    "key_missing": {
+      "title": "{controller}: falta a chave MQTT",
+      "description": "A controladora {controller} está mandando mensagens criptografadas e a integração não tem a chave. Informe a chave em Configurar › Criptografia MQTT (chave)."
+    },
+    "key_wrong": {
+      "title": "{controller}: chave MQTT diferente",
+      "description": "As mensagens da controladora {controller} não abrem com a chave salva. Informe a chave que está na placa em Configurar › Criptografia MQTT (chave)."
+    },
+    "not_encrypted": {
+      "title": "{controller}: mensagens sem criptografia",
+      "description": "Há uma chave salva para a controladora {controller}, mas chegou mensagem sem criptografia, que foi ignorada. Se a placa está sem chave, grave a chave nela ou remova-a em Configurar › Criptografia MQTT (chave)."
     }
   }
 }

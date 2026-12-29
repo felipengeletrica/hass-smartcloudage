@@ -52,6 +52,7 @@
           "edit_sensor": "Edit sensor",
           "delete_sensor": "Delete sensor",
           "led_strip": "LED strip (PWM brightness)",
+          "mqtt_key": "MQTT encryption (key)",
           "finish": "Save and finish"
         },
         "description": "Pulse meters, air conditioners, TVs and windows of this controller."
@@ -260,6 +261,14 @@
       "led_strip": {
         "title": "LED strip (PWM brightness)",
         "description": "State of the PWM1 and PWM2 outputs of this controller. A light appears for each output in brightness mode.\n\n{status}"
+      },
+      "mqtt_key": {
+        "title": "Encryption of the MQTT messages",
+        "description": "Use the same key saved in controller {controller}: the one generated in the SCA or in the configuration page of the board (firmware 2.0.26a or later).\n\nSave the key in the board first and then here. With a key saved, the integration ignores plain messages of this controller.\n\nStatus: {status}.",
+        "data": {
+          "mqtt_key": "Key",
+          "remove_key": "Remove the key (plain messages)"
+        }
       }
     },
     "error": {
@@ -277,7 +286,8 @@
       "sensor_input_window": "This input belongs to a motorized window.",
       "sensor_input_in_use": "There is already a sensor on this input.",
       "sensor_output_required": "Choose the output the scenario drives.",
-      "sensor_write_failed": "The controller did not save the input scenario. Check the firmware (2.0.4b or newer for Invert) and try again."
+      "sensor_write_failed": "The controller did not save the input scenario. Check the firmware (2.0.4b or newer for Invert) and try again.",
+      "mqtt_key_invalid": "The key has 16 to 64 characters, without spaces or accents."
     },
     "abort": {
       "no_meters_configured": "There are no configured meters.",
@@ -547,6 +557,20 @@
         "monitor": "Monitor only (Not used)",
         "presence": "Drive an output (Presence sensor)"
       }
+    }
+  },
+  "issues": {
+    "key_missing": {
+      "title": "{controller}: MQTT key missing",
+      "description": "Controller {controller} sends encrypted messages and the integration does not have the key. Enter it in Configure › MQTT encryption (key)."
+    },
+    "key_wrong": {
+      "title": "{controller}: different MQTT key",
+      "description": "The messages of controller {controller} do not open with the saved key. Enter the key of the board in Configure › MQTT encryption (key)."
+    },
+    "not_encrypted": {
+      "title": "{controller}: messages are not encrypted",
+      "description": "There is a key saved for controller {controller}, but a plain message arrived and was ignored. If the board has no key, save the key in it or remove it in Configure › MQTT encryption (key)."
     }
   }
 }

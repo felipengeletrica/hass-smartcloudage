@@ -29,7 +29,7 @@ import logging
 import time
 from typing import Any
 
-from homeassistant.components import mqtt, persistent_notification
+from homeassistant.components import persistent_notification
 from homeassistant.components.cover import (
     ATTR_CURRENT_POSITION,
     ATTR_POSITION,
@@ -42,6 +42,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.helpers.restore_state import RestoreEntity
 
+from . import secure_mqtt as mqtt
 from .air_conditioner import DOMAIN
 from .window import (
     DEAD_TIME_S,

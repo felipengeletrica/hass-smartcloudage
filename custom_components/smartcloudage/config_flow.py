@@ -20,6 +20,7 @@ from .air_conditioner import (
     find_device,
     ir_output_gpio,
 )
+from .envelope import key_text_valid
 from .hvac import PROTOCOLS, brand_name, get_protocol
 from .input_sensor import (
     CONTACT_NC,
@@ -514,6 +515,7 @@ class SmartCloudAgeOptionsFlow(config_entries.OptionsFlow):
                 "edit_sensor",
                 "delete_sensor",
                 "led_strip",
+                "mqtt_key",
                 "finish",
             ],
         )
@@ -1218,6 +1220,39 @@ class SmartCloudAgeOptionsFlow(config_entries.OptionsFlow):
             step_id="led_strip",
             data_schema=vol.Schema({}),
             description_placeholders={"status": pwm_status_text(state, lights, missing, pt)},
+        )
+
+    ## @brief Key of the encrypted messages (firmware 2.0.26a+); the saved one is never shown.
+    async def async_step_mqtt_key(self, user_input=None):
+        """Set or remove the MQTT key of the controller."""
+        device = self._devices[0]
+        errors = {}
+        if user_input is not None:
+            text = user_input.get("mqtt_key", "").strip()
+            if user_input.get("remove_key"):
+                device.pop("mqtt_key", None)
+                return self._save_options()
+            if key_text_valid(text):
+                device["mqtt_key"] = text
+                return self._save_options()
+            errors["mqtt_key"] = "mqtt_key_invalid"
+        schema = {
+            vol.Optional("mqtt_key"): selector.TextSelector(
+                selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+            )
+        }
+        if device.get("mqtt_key"):
+            schema[vol.Optional("remove_key", default=False)] = bool
+        pt = (self.hass.config.language or "").lower().startswith("pt")
+        if device.get("mqtt_key"):
+            status = "há uma chave salva" if pt else "a key is saved"
+        else:
+            status = "sem chave" if pt else "no key"
+        return self.async_show_form(
+            step_id="mqtt_key",
+            data_schema=vol.Schema(schema),
+            errors=errors,
+            description_placeholders={"controller": device.get("alias") or device.get("device_id") or "", "status": status},
         )
 
     async def async_step_finish(self, user_input=None):

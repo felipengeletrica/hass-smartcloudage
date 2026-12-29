@@ -856,6 +856,7 @@ O workflow em `.github/workflows/tests.yml` executa os testes automaticamente em
 - Verifique se o `device_id` corresponde ao usado no tópico.
 - Aguarde uma nova publicação da controladora.
 - Inspecione os tópicos com uma ferramenta MQTT.
+- Se a controladora tem chave de criptografia, veja **Configurações › Reparos**.
 
 ### O medidor não atualiza
 
@@ -878,6 +879,18 @@ O workflow em `.github/workflows/tests.yml` executa os testes automaticamente em
 - Confirme `device_class: energy` e `state_class: total_increasing`.
 - Consulte os erros em **Ferramentas do desenvolvedor → Estatísticas**.
 
+## Criptografia das mensagens MQTT (opcional)
+
+Com firmware `2.0.26a` ou superior, a controladora pode criptografar tudo o que publica e aceitar só comandos com a mesma chave. Sem chave, as mensagens continuam em JSON aberto, como nas versões anteriores.
+
+1. Gere e grave a chave **primeiro na controladora**: no SCA (☰ › Chaves MQTT, no modo admin) ou na página de configuração da placa. Copie a chave.
+2. No Home Assistant, abra **Configurações › Dispositivos e serviços › SmartCloudAge › Configurar › Criptografia MQTT (chave)** e cole a mesma chave.
+
+- Entre os dois passos as entidades não recebem dados. Se a chave faltar, for outra ou a placa estiver sem chave, o motivo aparece em **Configurações › Reparos**.
+- Para voltar ao JSON aberto, remova a chave na controladora e depois marque **Remover a chave** nessa mesma tela.
+- A mesma chave pode ser usada em várias controladoras; informe-a em cada uma.
+- A chave salva não é mostrada de novo. Ela fica **sem criptografia** na configuração do Home Assistant (`.storage`) e nos backups: proteja os dois.
+
 ## Segurança
 
 - Não exponha o broker MQTT diretamente à internet.
@@ -897,11 +910,13 @@ hass-smartcloudage/
 │   ├── button.py          # teclas da TV (beta)
 │   ├── climate.py
 │   ├── config_flow.py
+│   ├── envelope.py        # mensagens criptografadas: formato, sessão e contadores
 │   ├── hvac/              # codificadores IR de ar-condicionado
 │   ├── manifest.json
 │   ├── logbook.py         # agendamentos no histórico
 │   ├── remote.py          # controle remoto da TV (beta)
 │   ├── schedule.py        # agendamentos que dispararam na placa
+│   ├── secure_mqtt.py     # MQTT da integração: abre e criptografa quando há chave
 │   ├── sensor.py
 │   ├── switch.py
 │   ├── tv_codes.py        # códigos e quadros IR das TVs (beta)

@@ -2,12 +2,12 @@ import logging
 import json
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.helpers.entity import EntityCategory
-from homeassistant.components import mqtt
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 
 from homeassistant.components import persistent_notification
 
+from . import secure_mqtt as mqtt
 from .air_conditioner import is_ir_response
 from . import demand_protocol as dp
 from . import schedule
