@@ -8,7 +8,6 @@ import json
 import logging
 from typing import Any
 
-from homeassistant.components import mqtt
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.const import EntityCategory, UnitOfEnergy, UnitOfPower, UnitOfTime, UnitOfVolume
 from homeassistant.exceptions import HomeAssistantError
@@ -16,6 +15,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.util import dt as dt_util
 
+from . import secure_mqtt as mqtt
 from .air_conditioner import is_ir_response
 from . import cbit
 from . import demand_protocol as dp

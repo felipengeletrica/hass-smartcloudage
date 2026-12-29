@@ -8,12 +8,12 @@ from __future__ import annotations
 
 import logging
 
-from homeassistant.components import mqtt
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
 from homeassistant.const import STATE_ON
 from homeassistant.core import callback
 from homeassistant.helpers.restore_state import RestoreEntity
 
+from . import secure_mqtt as mqtt
 from .air_conditioner import DOMAIN
 from .input_sensor import CONTACT_NC, InputSensor, inputs_from_message
 from .demand import DemandEntity

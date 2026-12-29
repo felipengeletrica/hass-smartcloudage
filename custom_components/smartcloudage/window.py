@@ -21,9 +21,9 @@ import json
 import logging
 import re
 
-from homeassistant.components import mqtt
 from homeassistant.helpers import device_registry as dr
 
+from . import secure_mqtt as mqtt
 from .air_conditioner import DOMAIN, find_device
 
 _LOGGER = logging.getLogger(__name__)

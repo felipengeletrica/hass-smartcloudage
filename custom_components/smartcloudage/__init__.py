@@ -5,11 +5,11 @@ import json
 import logging
 import re
 
-from homeassistant.components import mqtt
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_time_interval
 
+from . import secure_mqtt as mqtt
 from .air_conditioner import build_air_conditioners
 from .demand import DEMAND_CACHE, REPROBE_INTERVAL, DemandController, async_probe
 from .input_sensor import build_input_sensors
@@ -61,6 +61,7 @@ def build_datetime_payload(device_id, signature=None):
 async def async_setup_entry(hass, entry):
     """Set up SmartCloudAge from a config entry."""
     devices = entry.options.get("devices", entry.data.get("devices", []))
+    mqtt.set_keys(hass, devices)
     senders, air_conditioners = build_air_conditioners(hass, devices)
     tv_remotes = build_tv_remotes(hass, devices, senders)
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {

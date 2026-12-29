@@ -13,11 +13,11 @@ from datetime import timedelta
 import json
 import logging
 
-from homeassistant.components import mqtt
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_track_time_interval
 
+from . import secure_mqtt as mqtt
 from . import pwm_protocol as pp
 
 _LOGGER = logging.getLogger(__name__)
